@@ -4,8 +4,15 @@ import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
 
+data class UiPiece(
+    val id: String,
+    val player: Player,
+    val cellIndex: Int,
+)
+
 data class GameUiState(
     val gameState: GameState = GameState(),
+    val pieces: List<UiPiece> = emptyList(),
     val scoreX: Int = 0,
     val scoreO: Int = 0,
 ) {
@@ -21,4 +28,26 @@ data class GameUiState(
         get() = gameState.phase == GamePhase.MOVEMENT &&
             gameState.selectedCellIndex != null &&
             !gameState.isGameOver
+}
+
+fun GameState.toUiPieces(roundId: Int = 0): List<UiPiece> {
+    var xCount = 0
+    var oCount = 0
+    return board.mapIndexedNotNull { index, player ->
+        when (player) {
+            Player.X -> UiPiece(
+                id = "r${roundId}_X_${++xCount}",
+                player = Player.X,
+                cellIndex = index,
+            )
+
+            Player.O -> UiPiece(
+                id = "r${roundId}_O_${++oCount}",
+                player = Player.O,
+                cellIndex = index,
+            )
+
+            null -> null
+        }
+    }
 }

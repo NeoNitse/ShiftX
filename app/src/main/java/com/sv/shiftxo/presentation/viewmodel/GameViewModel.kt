@@ -6,6 +6,8 @@ import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.domain.usecase.CheckWinnerUseCase
 import com.sv.shiftxo.domain.usecase.HandleCellTapUseCase
 import com.sv.shiftxo.presentation.state.GameUiState
+import com.sv.shiftxo.presentation.state.UiPiece
+import com.sv.shiftxo.presentation.state.toUiPieces
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,8 @@ class GameViewModel(
         handleCellTapUseCase = HandleCellTapUseCase(checkWinnerUseCase),
     )
 
+    private var roundCounter: Int = 0
+
     private val _uiState = MutableStateFlow(GameUiState())
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
 
@@ -34,6 +38,13 @@ class GameViewModel(
             val updatedGameState = handleCellTapUseCase(previousState, index)
             if (updatedGameState == previousState) return@update current
 
+            val updatedPieces = syncPieces(
+                currentPieces = current.pieces,
+                previousBoard = previousState.board,
+                updatedBoard = updatedGameState.board,
+                roundId = roundCounter,
+            )
+
             val winResult = if (updatedGameState.winner != null) {
                 checkWinnerUseCase(updatedGameState.board)
             } else {
@@ -43,6 +54,7 @@ class GameViewModel(
 
             current.copy(
                 gameState = updatedGameState,
+                pieces = updatedPieces,
                 scoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX,
                 scoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO,
             )
@@ -50,20 +62,82 @@ class GameViewModel(
     }
 
     fun onPlayAgain() {
+        roundCounter++
         _uiState.update { current ->
             current.copy(
                 gameState = GameState(gameMode = current.gameState.gameMode),
+                pieces = emptyList(),
             )
         }
     }
 
     fun onResetScores() {
+        roundCounter++
         _uiState.update { current ->
             GameUiState(
                 gameState = GameState(gameMode = current.gameState.gameMode),
+                pieces = emptyList(),
                 scoreX = 0,
                 scoreO = 0,
             )
         }
+    }
+
+    private fun syncPieces(
+        currentPieces: List<UiPiece>,
+        previousBoard: List<Player?>,
+        updatedBoard: List<Player?>,
+        roundId: Int,
+    ): List<UiPiece> {
+        if (previousBoard == updatedBoard) return currentPieces
+
+        val removedIndices = mutableListOf<Int>()
+        val addedIndices = mutableListOf<Int>()
+
+        for (i in updatedBoard.indices) {
+            val previous = previousBoard[i]
+            val next = updatedBoard[i]
+            if (previous != next) {
+                if (previous != null && next == null) removedIndices.add(i)
+                if (previous == null && next != null) addedIndices.add(i)
+            }
+        }
+
+        // Movement: preserve exact piece identity and update only its cellIndex
+        if (removedIndices.size == 1 && addedIndices.size == 1) {
+            val fromIndex = removedIndices.first()
+            val toIndex = addedIndices.first()
+            val movedPlayer = updatedBoard[toIndex]
+            if (movedPlayer != null) {
+                var moved = false
+                val updated = currentPieces.map { piece ->
+                    if (!moved && piece.cellIndex == fromIndex && piece.player == movedPlayer) {
+                        moved = true
+                        piece.copy(cellIndex = toIndex)
+                    } else {
+                        piece
+                    }
+                }
+                if (moved) return updated
+            }
+        }
+
+        // Placement: append a newly minted tracked piece with stable id
+        if (removedIndices.isEmpty() && addedIndices.size == 1) {
+            val toIndex = addedIndices.first()
+            val addedPlayer = updatedBoard[toIndex]
+            if (addedPlayer != null) {
+                val sequence = currentPieces.count { it.player == addedPlayer } + 1
+                val newPiece = UiPiece(
+                    id = "r${roundId}_${addedPlayer.name}_$sequence",
+                    player = addedPlayer,
+                    cellIndex = toIndex,
+                )
+                return currentPieces + newPiece
+            }
+        }
+
+        // Fallback synchronization if state ever diverged unexpectedly
+        return GameState(board = updatedBoard).toUiPieces(roundId = roundId)
     }
 }

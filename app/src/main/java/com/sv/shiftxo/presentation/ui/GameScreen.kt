@@ -1,11 +1,14 @@
 package com.sv.shiftxo.presentation.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +40,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -45,15 +51,19 @@ import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.presentation.state.GameUiState
+import com.sv.shiftxo.presentation.state.toUiPieces
 import com.sv.shiftxo.presentation.ui.components.BoardGrid
 import com.sv.shiftxo.presentation.ui.components.PieceView
 import com.sv.shiftxo.presentation.ui.components.ScoreHeader
 import com.sv.shiftxo.presentation.ui.theme.BackgroundDeep
+import com.sv.shiftxo.presentation.ui.theme.CardTopRim
+import com.sv.shiftxo.presentation.ui.theme.CellWellTop
 import com.sv.shiftxo.presentation.ui.theme.PlayerOColor
 import com.sv.shiftxo.presentation.ui.theme.PlayerXColor
 import com.sv.shiftxo.presentation.ui.theme.ShiftXOTheme
 import com.sv.shiftxo.presentation.ui.theme.SubtleOutline
-import com.sv.shiftxo.presentation.ui.theme.SurfaceElevated
+import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedBottom
+import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedTop
 import com.sv.shiftxo.presentation.ui.theme.TextMuted
 import com.sv.shiftxo.presentation.ui.theme.TextPrimary
 import com.sv.shiftxo.presentation.ui.theme.TextSecondary
@@ -125,6 +135,7 @@ fun GameScreenContent(
 
                 BoardGrid(
                     gameState = gameState,
+                    pieces = uiState.pieces,
                     onCellTap = onCellTap,
                 )
 
@@ -142,6 +153,8 @@ fun GameScreenContent(
 private fun TopBrandHeader(
     modifier: Modifier = Modifier,
 ) {
+    val modePillShape = RoundedCornerShape(50)
+
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -165,16 +178,27 @@ private fun TopBrandHeader(
             )
         }
 
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = SurfaceElevated,
-            border = BorderStroke(1.dp, SubtleOutline),
+        Box(
+            modifier = Modifier
+                .clip(modePillShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(SurfaceElevatedTop, SurfaceElevatedBottom),
+                    ),
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(CardTopRim, SubtleOutline),
+                    ),
+                    shape = modePillShape,
+                )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Text(
                 text = "2 Jugadores",
                 style = MaterialTheme.typography.labelMedium,
                 color = TextSecondary,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
     }
@@ -188,7 +212,7 @@ private fun StatusOrWinnerBanner(
 ) {
     AnimatedContent(
         targetState = gameState.winner,
-        transitionSpec = { fadeIn() togetherWith fadeOut() },
+        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
         label = "statusBannerTransition",
         modifier = modifier.fillMaxWidth(),
     ) { winner ->
@@ -211,66 +235,82 @@ private fun PhaseStatusBanner(
     isSelectionActive: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val accent = currentPlayer.accentColor()
-    val phaseLabel = when (phase) {
-        GamePhase.PLACEMENT -> "Colocar ficha"
-        GamePhase.MOVEMENT -> "Mover ficha"
-    }
+    val bannerShape = RoundedCornerShape(20.dp)
+    val accent by animateColorAsState(
+        targetValue = currentPlayer.accentColor(),
+        animationSpec = tween(durationMillis = 240),
+        label = "phaseAccentColor",
+    )
     val guidanceText = when {
         phase == GamePhase.PLACEMENT -> "Turno de ${currentPlayer.name} · Toca una casilla vacía"
-        isSelectionActive -> "Elige cualquier casilla vacía para mover la ficha"
+        isSelectionActive -> "Elige cualquier casilla vacía para deslizar tu ficha"
         else -> "Turno de ${currentPlayer.name} · Selecciona una de tus fichas"
     }
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = SurfaceElevated,
-        border = BorderStroke(1.dp, SubtleOutline),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(accent),
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 6.dp,
+                shape = bannerShape,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
             )
+            .clip(bannerShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(SurfaceElevatedTop, SurfaceElevatedBottom),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(CardTopRim, SubtleOutline),
+                ),
+                shape = bannerShape,
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Segmented tactile phase indicator
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CellWellTop)
+                    .border(1.dp, SubtleOutline.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PhaseSegmentChip(
+                    label = "1 · Colocar ficha",
+                    isActive = phase == GamePhase.PLACEMENT,
+                    accent = accent,
+                    container = currentPlayer.containerColor(),
+                    modifier = Modifier.weight(1f),
+                )
+                PhaseSegmentChip(
+                    label = "2 · Mover ficha",
+                    isActive = phase == GamePhase.MOVEMENT,
+                    accent = accent,
+                    container = currentPlayer.containerColor(),
+                    modifier = Modifier.weight(1f),
+                )
+            }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = phaseLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = currentPlayer.containerColor(),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-                    ) {
-                        Text(
-                            text = when (phase) {
-                                GamePhase.PLACEMENT -> "FASE 1"
-                                GamePhase.MOVEMENT -> "FASE 2"
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = accent,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(accent),
+                )
                 Text(
                     text = guidanceText,
                     style = MaterialTheme.typography.bodyMedium,
@@ -282,15 +322,67 @@ private fun PhaseStatusBanner(
 }
 
 @Composable
+private fun PhaseSegmentChip(
+    label: String,
+    isActive: Boolean,
+    accent: Color,
+    container: Color,
+    modifier: Modifier = Modifier,
+) {
+    val chipShape = RoundedCornerShape(9.dp)
+    val bgColor by animateColorAsState(
+        targetValue = if (isActive) container else Color.Transparent,
+        animationSpec = tween(durationMillis = 220),
+        label = "phaseChipBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isActive) accent.copy(alpha = 0.55f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 220),
+        label = "phaseChipBorder",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isActive) accent else TextMuted,
+        animationSpec = tween(durationMillis = 220),
+        label = "phaseChipText",
+    )
+
+    Box(
+        modifier = modifier
+            .clip(chipShape)
+            .background(bgColor)
+            .border(1.dp, borderColor, chipShape)
+            .padding(vertical = 6.dp, horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+            ),
+            color = textColor,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun WinnerBanner(
     winner: Player,
     modifier: Modifier = Modifier,
 ) {
     val accent = winner.accentColor()
+    val bannerShape = RoundedCornerShape(22.dp)
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 12.dp,
+                shape = bannerShape,
+                ambientColor = accent,
+                spotColor = accent,
+            ),
+        shape = bannerShape,
         color = winner.containerColor(),
         border = BorderStroke(1.5.dp, accent),
     ) {
@@ -303,9 +395,10 @@ private fun WinnerBanner(
         ) {
             PieceView(
                 player = winner,
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(30.dp),
                 isHighlighted = true,
-                strokeWidthFraction = 0.20f,
+                strokeWidthFraction = 0.21f,
+                showDepth = true,
                 showGlow = true,
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -385,6 +478,7 @@ private fun ActionFooter(
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, SubtleOutline),
                 colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = SurfaceElevatedBottom,
                     contentColor = TextPrimary,
                 ),
             ) {
@@ -402,6 +496,7 @@ private fun ActionFooter(
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, SubtleOutline),
                 colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = SurfaceElevatedBottom,
                     contentColor = TextMuted,
                 ),
             ) {
@@ -417,22 +512,24 @@ private fun ActionFooter(
 @Preview(
     name = "1. Fase de colocación",
     showBackground = true,
-    backgroundColor = 0xFF0D0F14,
+    backgroundColor = 0xFF0C0E13,
 )
 @Composable
 private fun GameScreenPlacementPreview() {
+    val gameState = GameState(
+        board = listOf(
+            Player.X, null, null,
+            null, Player.O, null,
+            null, null, Player.X,
+        ),
+        currentPlayer = Player.O,
+        phase = GamePhase.PLACEMENT,
+    )
     ShiftXOTheme {
         GameScreenContent(
             uiState = GameUiState(
-                gameState = GameState(
-                    board = listOf(
-                        Player.X, null, null,
-                        null, Player.O, null,
-                        null, null, Player.X,
-                    ),
-                    currentPlayer = Player.O,
-                    phase = GamePhase.PLACEMENT,
-                ),
+                gameState = gameState,
+                pieces = gameState.toUiPieces(),
                 scoreX = 2,
                 scoreO = 1,
             ),
@@ -446,23 +543,25 @@ private fun GameScreenPlacementPreview() {
 @Preview(
     name = "2. Fase de movimiento (ficha seleccionada)",
     showBackground = true,
-    backgroundColor = 0xFF0D0F14,
+    backgroundColor = 0xFF0C0E13,
 )
 @Composable
 private fun GameScreenMovementSelectedPreview() {
+    val gameState = GameState(
+        board = listOf(
+            Player.X, Player.O, Player.O,
+            Player.O, Player.X, Player.X,
+            null, null, null,
+        ),
+        currentPlayer = Player.X,
+        phase = GamePhase.MOVEMENT,
+        selectedCellIndex = 5,
+    )
     ShiftXOTheme {
         GameScreenContent(
             uiState = GameUiState(
-                gameState = GameState(
-                    board = listOf(
-                        Player.X, Player.O, Player.O,
-                        Player.O, Player.X, Player.X,
-                        null, null, null,
-                    ),
-                    currentPlayer = Player.X,
-                    phase = GamePhase.MOVEMENT,
-                    selectedCellIndex = 5,
-                ),
+                gameState = gameState,
+                pieces = gameState.toUiPieces(),
                 scoreX = 3,
                 scoreO = 2,
             ),
@@ -476,24 +575,26 @@ private fun GameScreenMovementSelectedPreview() {
 @Preview(
     name = "3. Estado de victoria",
     showBackground = true,
-    backgroundColor = 0xFF0D0F14,
+    backgroundColor = 0xFF0C0E13,
 )
 @Composable
 private fun GameScreenVictoryPreview() {
+    val gameState = GameState(
+        board = listOf(
+            Player.X, Player.O, Player.O,
+            Player.O, Player.X, null,
+            null, null, Player.X,
+        ),
+        currentPlayer = Player.X,
+        phase = GamePhase.MOVEMENT,
+        winner = Player.X,
+        winningLine = listOf(0, 4, 8),
+    )
     ShiftXOTheme {
         GameScreenContent(
             uiState = GameUiState(
-                gameState = GameState(
-                    board = listOf(
-                        Player.X, Player.O, Player.O,
-                        Player.O, Player.X, null,
-                        null, null, Player.X,
-                    ),
-                    currentPlayer = Player.X,
-                    phase = GamePhase.MOVEMENT,
-                    winner = Player.X,
-                    winningLine = listOf(0, 4, 8),
-                ),
+                gameState = gameState,
+                pieces = gameState.toUiPieces(),
                 scoreX = 4,
                 scoreO = 2,
             ),
