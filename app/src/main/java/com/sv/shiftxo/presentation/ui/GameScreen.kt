@@ -12,14 +12,17 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -28,11 +31,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,6 +59,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +77,7 @@ import com.sv.shiftxo.presentation.ui.components.PieceView
 import com.sv.shiftxo.presentation.ui.components.ScoreHeader
 import com.sv.shiftxo.presentation.ui.shaders.AmbientMeshBackground
 import com.sv.shiftxo.presentation.ui.theme.CardTopRim
+import com.sv.shiftxo.presentation.ui.theme.CellWellTop
 import com.sv.shiftxo.presentation.ui.theme.PlayerOColor
 import com.sv.shiftxo.presentation.ui.theme.PlayerXColor
 import com.sv.shiftxo.presentation.ui.theme.ShiftXOTheme
@@ -75,6 +85,7 @@ import com.sv.shiftxo.presentation.ui.theme.SubtleOutline
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevated
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedBottom
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedTop
+import com.sv.shiftxo.presentation.ui.theme.TextMuted
 import com.sv.shiftxo.presentation.ui.theme.TextPrimary
 import com.sv.shiftxo.presentation.ui.theme.TextSecondary
 import com.sv.shiftxo.presentation.ui.theme.accentColor
@@ -83,6 +94,7 @@ import com.sv.shiftxo.presentation.viewmodel.GameViewModel
 
 private val FloatingStatusHeight = 36.dp
 private val StatusToBoardSpacing = 10.dp
+private val ErgonomicBoardTopBias = 16.dp
 private val BottomZoneHeight = 64.dp
 
 @Composable
@@ -96,6 +108,7 @@ fun GameScreen(
         onCellTap = viewModel::onCellTap,
         onPlayAgain = viewModel::onPlayAgain,
         onResetScores = viewModel::onResetScores,
+        onToggleSound = viewModel::onToggleSound,
         modifier = modifier,
     )
 }
@@ -106,10 +119,12 @@ fun GameScreenContent(
     onCellTap: (Int) -> Unit,
     onPlayAgain: () -> Unit,
     onResetScores: () -> Unit,
+    onToggleSound: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val gameState = uiState.gameState
     val activeAccent = (gameState.winner ?: gameState.currentPlayer).accentColor()
+    var showSettingsSheet by remember { mutableStateOf(false) }
     var showResetScoresDialog by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -129,7 +144,7 @@ fun GameScreenContent(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Compact top chrome: minimal header + single horizontal score pill
+                // Compact top chrome: uncluttered header + single horizontal score pill
                 Column(
                     modifier = Modifier
                         .widthIn(max = 480.dp)
@@ -137,14 +152,9 @@ fun GameScreenContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     TopBrandHeader(
-                        onResetRound = onPlayAgain,
-                        onRequestResetScores = {
-                            if (uiState.scoreX > 0 || uiState.scoreO > 0) {
-                                showResetScoresDialog = true
-                            } else {
-                                onResetScores()
-                            }
-                        },
+                        isSoundEnabled = uiState.isSoundEnabled,
+                        onToggleSound = onToggleSound,
+                        onOpenSettings = { showSettingsSheet = true },
                     )
 
                     ScoreHeader(
@@ -158,7 +168,7 @@ fun GameScreenContent(
                     )
                 }
 
-                // Vertically centered protagonist 3x3 board + fixed-height floating status
+                // Protagonist 3x3 board gently lowered (+16.dp) into natural thumb reach
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
@@ -166,20 +176,23 @@ fun GameScreenContent(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val reservedStatusSpace = FloatingStatusHeight + StatusToBoardSpacing
+                    val reservedVertical = FloatingStatusHeight + StatusToBoardSpacing + ErgonomicBoardTopBias
                     val boardSize = minOf(
                         maxWidth,
-                        (maxHeight - reservedStatusSpace).coerceAtLeast(180.dp),
+                        (maxHeight - reservedVertical).coerceAtLeast(180.dp),
                     )
 
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = ErgonomicBoardTopBias),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(StatusToBoardSpacing),
                     ) {
                         FloatingPhaseStatus(
                             gameState = gameState,
                             isMovementSelectionActive = uiState.isMovementSelectionActive,
+                            showOnboardingHints = uiState.showOnboardingHints,
                         )
 
                         BoardGrid(
@@ -192,7 +205,7 @@ fun GameScreenContent(
                     }
                 }
 
-                // Reserved fixed-height bottom zone (clean during gameplay, reveals button on win)
+                // Reserved fixed-height bottom zone (clean during gameplay, reveals button on win without jumping)
                 BottomActionZone(
                     winner = gameState.winner,
                     onPlayAgain = onPlayAgain,
@@ -201,6 +214,24 @@ fun GameScreenContent(
                         .fillMaxWidth(),
                 )
             }
+        }
+
+        if (showSettingsSheet) {
+            SettingsBottomSheet(
+                onDismiss = { showSettingsSheet = false },
+                onResetRound = {
+                    showSettingsSheet = false
+                    onPlayAgain()
+                },
+                onRequestResetScores = {
+                    showSettingsSheet = false
+                    if (uiState.scoreX > 0 || uiState.scoreO > 0) {
+                        showResetScoresDialog = true
+                    } else {
+                        onResetScores()
+                    }
+                },
+            )
         }
 
         if (showResetScoresDialog) {
@@ -217,8 +248,9 @@ fun GameScreenContent(
 
 @Composable
 private fun TopBrandHeader(
-    onResetRound: () -> Unit,
-    onRequestResetScores: () -> Unit,
+    isSoundEnabled: Boolean,
+    onToggleSound: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val titleStyle = MaterialTheme.typography.headlineSmall.copy(
@@ -263,30 +295,23 @@ private fun TopBrandHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TopActionButton(
-                contentDesc = "Reiniciar ronda",
-                onClick = onResetRound,
+                contentDesc = if (isSoundEnabled) "Silenciar sonido" else "Activar sonido",
+                onClick = onToggleSound,
             ) {
-                ReplayRoundIcon(
-                    tint = TextPrimary.copy(alpha = 0.88f),
+                SoundIcon(
+                    enabled = isSoundEnabled,
+                    tint = if (isSoundEnabled) TextPrimary.copy(alpha = 0.90f) else TextMuted,
                     modifier = Modifier.size(18.dp),
                 )
             }
 
             TopActionButton(
-                contentDesc = "Reiniciar marcador",
-                onClick = onRequestResetScores,
+                contentDesc = "Ajustes",
+                onClick = onOpenSettings,
             ) {
-                Text(
-                    text = "0-0",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.sp,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = TextSecondary,
-                    maxLines = 1,
-                    softWrap = false,
+                TuneSettingsIcon(
+                    tint = TextPrimary.copy(alpha = 0.88f),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -334,47 +359,112 @@ private fun TopActionButton(
 }
 
 @Composable
-private fun ReplayRoundIcon(
+private fun SoundIcon(
+    enabled: Boolean,
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.9.dp.toPx()
-        val inset = strokePx * 1.15f
-        val diameter = (size.minDimension - inset * 2f).coerceAtLeast(1f)
-        val topLeft = Offset(
-            x = (size.width - diameter) / 2f,
-            y = (size.height - diameter) / 2f,
-        )
+        val strokePx = 1.75.dp.toPx()
+        val w = size.width
+        val h = size.height
 
-        drawArc(
-            color = tint,
-            startAngle = -55f,
-            sweepAngle = 290f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = Size(diameter, diameter),
-            style = Stroke(width = strokePx, cap = StrokeCap.Round),
-        )
-
-        // Crisp replay arrowhead at upper-right end of arc
-        val tipX = topLeft.x + diameter * 0.82f
-        val tipY = topLeft.y + diameter * 0.14f
-        val arrowLen = diameter * 0.25f
-        val arrowPath = Path().apply {
-            moveTo(tipX - arrowLen * 0.95f, tipY + arrowLen * 0.05f)
-            lineTo(tipX, tipY)
-            lineTo(tipX - arrowLen * 0.12f, tipY + arrowLen * 0.92f)
+        // Clean speaker cone silhouette
+        val speakerPath = Path().apply {
+            moveTo(w * 0.12f, h * 0.37f)
+            lineTo(w * 0.31f, h * 0.37f)
+            lineTo(w * 0.52f, h * 0.18f)
+            lineTo(w * 0.52f, h * 0.82f)
+            lineTo(w * 0.31f, h * 0.63f)
+            lineTo(w * 0.12f, h * 0.63f)
+            close()
         }
         drawPath(
-            path = arrowPath,
+            path = speakerPath,
             color = tint,
-            style = Stroke(
-                width = strokePx,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
+            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
+
+        if (enabled) {
+            // Inner sound wave arc
+            drawArc(
+                color = tint,
+                startAngle = -45f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(w * 0.44f, h * 0.30f),
+                size = Size(w * 0.30f, h * 0.40f),
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            )
+            // Outer sound wave arc
+            drawArc(
+                color = tint.copy(alpha = 0.78f),
+                startAngle = -48f,
+                sweepAngle = 96f,
+                useCenter = false,
+                topLeft = Offset(w * 0.42f, h * 0.17f),
+                size = Size(w * 0.48f, h * 0.66f),
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            )
+        } else {
+            // Crisp mute X to the right of the speaker
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.68f, h * 0.38f),
+                end = Offset(w * 0.90f, h * 0.62f),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.90f, h * 0.38f),
+                end = Offset(w * 0.68f, h * 0.62f),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TuneSettingsIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val strokePx = 1.75.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val knobR = 2.1.dp.toPx()
+
+        val rows = listOf(
+            Pair(h * 0.24f, w * 0.68f),
+            Pair(h * 0.50f, w * 0.34f),
+            Pair(h * 0.76f, w * 0.62f),
+        )
+
+        rows.forEach { (y, knobX) ->
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.12f, y),
+                end = Offset((knobX - knobR - 1.5.dp.toPx()).coerceAtLeast(w * 0.12f), y),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = tint,
+                start = Offset((knobX + knobR + 1.5.dp.toPx()).coerceAtMost(w * 0.88f), y),
+                end = Offset(w * 0.88f, y),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = tint,
+                radius = knobR,
+                center = Offset(knobX, y),
+                style = Stroke(width = strokePx),
+            )
+        }
     }
 }
 
@@ -383,12 +473,14 @@ private data class PhaseStatusUiKey(
     val currentPlayer: Player,
     val phase: GamePhase,
     val isSelectionActive: Boolean,
+    val showOnboardingHints: Boolean,
 )
 
 @Composable
 private fun FloatingPhaseStatus(
     gameState: GameState,
     isMovementSelectionActive: Boolean,
+    showOnboardingHints: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val accent by animateColorAsState(
@@ -402,6 +494,7 @@ private fun FloatingPhaseStatus(
         currentPlayer = gameState.currentPlayer,
         phase = gameState.phase,
         isSelectionActive = isMovementSelectionActive,
+        showOnboardingHints = showOnboardingHints,
     )
 
     Box(
@@ -417,55 +510,63 @@ private fun FloatingPhaseStatus(
             },
             label = "floatingPhaseStatusTransition",
         ) { state ->
-            if (state.winner != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PieceView(
-                        player = state.winner,
-                        modifier = Modifier.size(16.dp),
-                        isHighlighted = true,
-                        strokeWidthFraction = 0.24f,
-                        showDepth = false,
-                        showGlow = true,
-                    )
-                    Text(
-                        text = "¡${state.winner.name} gana la ronda!",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = state.winner.accentColor(),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            } else {
-                val statusText = when {
-                    state.phase == GamePhase.PLACEMENT -> "Colocar ficha"
-                    state.isSelectionActive -> "Mover ficha · Elige casilla"
-                    else -> "Mover ficha · Toca una pieza"
+            when {
+                state.winner != null -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PieceView(
+                            player = state.winner,
+                            modifier = Modifier.size(16.dp),
+                            isHighlighted = true,
+                            strokeWidthFraction = 0.24f,
+                            showDepth = false,
+                        )
+                        Text(
+                            text = "¡${state.winner.name} gana la ronda!",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = state.winner.accentColor(),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(accent),
-                    )
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = TextPrimary.copy(alpha = 0.88f),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                state.showOnboardingHints -> {
+                    val statusText = when {
+                        state.phase == GamePhase.PLACEMENT -> "Colocar ficha"
+                        state.isSelectionActive -> "Mover ficha · Elige casilla"
+                        else -> "Mover ficha · Toca una pieza"
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accent),
+                        )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = TextPrimary.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
+                else -> {
+                    // Clean, noise-free space after round 1 (visual cues live directly on the board & header)
+                    Spacer(modifier = Modifier.height(1.dp))
                 }
             }
         }
@@ -526,6 +627,220 @@ private fun BottomActionZone(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsBottomSheet(
+    onDismiss: () -> Unit,
+    onResetRound: () -> Unit,
+    onRequestResetScores: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = SurfaceElevated,
+        contentColor = TextPrimary,
+        scrimColor = Color.Black.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Ajustes",
+                style = MaterialTheme.typography.headlineSmall,
+                color = TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+            )
+
+            // Match actions
+            SheetActionRow(
+                title = "Reiniciar ronda actual",
+                subtitle = "Limpia el tablero manteniendo el marcador",
+                onClick = onResetRound,
+            )
+
+            SheetActionRow(
+                title = "Reiniciar marcador (0-0)",
+                subtitle = "Vuelve las puntuaciones a cero",
+                onClick = onRequestResetScores,
+            )
+
+            HorizontalDivider(
+                color = SubtleOutline.copy(alpha = 0.7f),
+                modifier = Modifier.padding(vertical = 2.dp),
+            )
+
+            // Compact visual "Cómo jugar"
+            HowToPlayCard()
+
+            HorizontalDivider(
+                color = SubtleOutline.copy(alpha = 0.7f),
+                modifier = Modifier.padding(vertical = 2.dp),
+            )
+
+            // Future-ready slots
+            ComingSoonRow(
+                title = "Modo de juego",
+                subtitle = "2 Jugadores · Contra CPU",
+            )
+            ComingSoonRow(
+                title = "Temas visuales",
+                subtitle = "Tablero mate · Neón · Cristal",
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetActionRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val rowShape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .background(CellWellTop.copy(alpha = 0.75f))
+            .border(1.dp, SubtleOutline.copy(alpha = 0.75f), rowShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = TextPrimary,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+        )
+    }
+}
+
+@Composable
+private fun HowToPlayCard() {
+    val cardShape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(CellWellTop.copy(alpha = 0.65f))
+            .border(1.dp, SubtleOutline.copy(alpha = 0.65f), cardShape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "Cómo jugar",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = TextPrimary,
+            maxLines = 1,
+            softWrap = false,
+        )
+
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(top = 5.dp),
+            ) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(PlayerXColor),
+                    )
+                }
+            }
+            Text(
+                text = "Fase 1 · Colocar: alterna turnos hasta situar tus 3 fichas en el tablero.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "⇄",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = PlayerOColor,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                text = "Fase 2 · Mover: selecciona una de tus fichas y muévela libremente a cualquier casilla vacía hasta lograr 3 en línea.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ComingSoonRow(
+    title: String,
+    subtitle: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = TextSecondary,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = CellWellTop,
+            border = androidx.compose.foundation.BorderStroke(1.dp, SubtleOutline),
+        ) {
+            Text(
+                text = "Próximamente",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ResetScoresConfirmDialog(
     onConfirm: () -> Unit,
@@ -577,7 +892,7 @@ private fun ResetScoresConfirmDialog(
 }
 
 @Preview(
-    name = "1. Fase de colocación",
+    name = "1. Colocación (Ronda 1 con guía)",
     showBackground = true,
     backgroundColor = 0xFF0C0E13,
 )
@@ -603,18 +918,21 @@ private fun GameScreenPlacementPreview() {
                     isMove = false,
                     sequence = 3,
                 ),
-                scoreX = 2,
-                scoreO = 1,
+                scoreX = 0,
+                scoreO = 0,
+                isSoundEnabled = true,
+                completedRounds = 0,
             ),
             onCellTap = {},
             onPlayAgain = {},
             onResetScores = {},
+            onToggleSound = {},
         )
     }
 }
 
 @Preview(
-    name = "2. Fase de movimiento (ficha seleccionada)",
+    name = "2. Movimiento (⇄ y ficha levantada +10%)",
     showBackground = true,
     backgroundColor = 0xFF0C0E13,
 )
@@ -637,10 +955,13 @@ private fun GameScreenMovementSelectedPreview() {
                 pieces = gameState.toUiPieces(),
                 scoreX = 3,
                 scoreO = 2,
+                isSoundEnabled = true,
+                completedRounds = 1,
             ),
             onCellTap = {},
             onPlayAgain = {},
             onResetScores = {},
+            onToggleSound = {},
         )
     }
 }
@@ -670,10 +991,13 @@ private fun GameScreenVictoryPreview() {
                 pieces = gameState.toUiPieces(),
                 scoreX = 4,
                 scoreO = 2,
+                isSoundEnabled = false,
+                completedRounds = 2,
             ),
             onCellTap = {},
             onPlayAgain = {},
             onResetScores = {},
+            onToggleSound = {},
         )
     }
 }

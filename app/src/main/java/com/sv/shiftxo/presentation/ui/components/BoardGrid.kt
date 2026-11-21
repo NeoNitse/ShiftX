@@ -32,8 +32,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,10 +115,20 @@ fun BoardGrid(
         gameState.phase == GamePhase.MOVEMENT &&
         gameState.selectedCellIndex != null
 
-    val destinationPulse = if (hasAvailableDestinations) {
-        rememberDestinationPulse()
+    val isAwaitingMovementSelection = !gameState.isGameOver &&
+        gameState.phase == GamePhase.MOVEMENT &&
+        gameState.selectedCellIndex == null
+
+    val destinationPulseState = if (hasAvailableDestinations) {
+        rememberPulseState(durationMillis = 1050, previewValue = 0.72f, label = "destinationPulse")
     } else {
-        0f
+        null
+    }
+
+    val readyHeartbeatState = if (isAwaitingMovementSelection) {
+        rememberPulseState(durationMillis = 1350, previewValue = 0.45f, label = "readyPieceHeartbeat")
+    } else {
+        null
     }
 
     Box(
@@ -316,7 +328,7 @@ fun BoardGrid(
                                 isSelected = isSelected,
                                 isAvailableTarget = isAvailableTarget,
                                 isWinningCell = isWinningCell,
-                                pulseFraction = destinationPulse,
+                                pulseProvider = { destinationPulseState?.value ?: 0f },
                                 lightColor = animatedLightColor,
                                 lightProximity = lightProximity,
                                 onClick = {
@@ -342,6 +354,8 @@ fun BoardGrid(
                         gameState.selectedCellIndex == piece.cellIndex
                     val isWinningPiece = piece.cellIndex in gameState.winningLine
                     val isDimmed = gameState.isGameOver && !isWinningPiece
+                    val isMovableCandidate = isAwaitingMovementSelection &&
+                        piece.player == gameState.currentPlayer
 
                     AnimatedBoardPiece(
                         piece = piece,
@@ -350,6 +364,9 @@ fun BoardGrid(
                         isSelected = isSelected,
                         isWinningPiece = isWinningPiece,
                         isDimmed = isDimmed,
+                        readyHeartbeatProvider = {
+                            if (isMovableCandidate) readyHeartbeatState?.value ?: 0f else 0f
+                        },
                     )
                 }
             }
@@ -371,21 +388,24 @@ fun BoardGrid(
 }
 
 @Composable
-private fun rememberDestinationPulse(): Float {
+private fun rememberPulseState(
+    durationMillis: Int,
+    previewValue: Float,
+    label: String,
+): State<Float> {
     val isPreview = LocalInspectionMode.current
-    if (isPreview) return 0.72f
+    if (isPreview) return remember(previewValue) { mutableFloatStateOf(previewValue) }
 
-    val transition = rememberInfiniteTransition(label = "destinationPulseTransition")
-    val pulse by transition.animateFloat(
+    val transition = rememberInfiniteTransition(label = "${label}Transition")
+    return transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = durationMillis, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
-        label = "destinationPulseValue",
+        label = label,
     )
-    return pulse
 }
 
 @Composable
@@ -397,7 +417,7 @@ private fun RecessedBoardWell(
     isSelected: Boolean,
     isAvailableTarget: Boolean,
     isWinningCell: Boolean,
-    pulseFraction: Float,
+    pulseProvider: () -> Float,
     lightColor: Color,
     lightProximity: Float,
     onClick: () -> Unit,
@@ -445,6 +465,7 @@ private fun RecessedBoardWell(
             ),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val pulseFraction = pulseProvider()
             val cornerPx = CellCornerRadius.toPx()
             val cornerRadius = CornerRadius(cornerPx, cornerPx)
 
@@ -479,7 +500,7 @@ private fun RecessedBoardWell(
                 drawRoundRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            lightColor.copy(alpha = 0.14f * clampedProx),
+                            lightColor.copy(alpha = 0.13f * clampedProx),
                             Color.Transparent,
                         ),
                         center = Offset(size.width / 2f, size.height / 2f),
@@ -489,18 +510,10 @@ private fun RecessedBoardWell(
                 )
             }
 
-            // Selected socket under-glow beneath lifted piece
+            // Quiet subtle socket depression beneath a lifted piece (no loud concentric halo)
             if (selectedTintAlpha > 0.01f) {
                 drawRoundRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            activeAccent.copy(alpha = 0.25f * selectedTintAlpha),
-                            currentPlayer.containerColor().copy(alpha = 0.38f * selectedTintAlpha),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width / 2f, size.height / 2f),
-                        radius = size.minDimension * 0.70f,
-                    ),
+                    color = currentPlayer.containerColor().copy(alpha = 0.30f * selectedTintAlpha),
                     cornerRadius = cornerRadius,
                 )
             }
@@ -521,12 +534,11 @@ private fun RecessedBoardWell(
                 )
             }
 
-            // Available move destination pulse in MOVEMENT phase
+            // Soft illumination on available empty destinations in MOVEMENT phase
             if (isAvailableTarget) {
-                val mistAlpha = 0.05f + 0.11f * pulseFraction
+                val mistAlpha = 0.06f + 0.10f * pulseFraction
                 val center = Offset(size.width / 2f, size.height / 2f)
-                val dotRadius = size.minDimension * (0.075f + 0.020f * pulseFraction)
-                val ringRadius = size.minDimension * (0.145f + 0.055f * pulseFraction)
+                val dotRadius = size.minDimension * (0.072f + 0.016f * pulseFraction)
 
                 drawRoundRect(
                     brush = Brush.radialGradient(
@@ -535,20 +547,13 @@ private fun RecessedBoardWell(
                             Color.Transparent,
                         ),
                         center = center,
-                        radius = size.minDimension * 0.62f,
+                        radius = size.minDimension * 0.65f,
                     ),
                     cornerRadius = cornerRadius,
                 )
 
                 drawCircle(
-                    color = activeAccent.copy(alpha = 0.16f + 0.24f * pulseFraction),
-                    radius = ringRadius,
-                    center = center,
-                    style = Stroke(width = 1.6.dp.toPx()),
-                )
-
-                drawCircle(
-                    color = activeAccent.copy(alpha = 0.52f + 0.38f * pulseFraction),
+                    color = activeAccent.copy(alpha = 0.46f + 0.36f * pulseFraction),
                     radius = dotRadius,
                     center = center,
                 )
@@ -575,15 +580,15 @@ private fun RecessedBoardWell(
                 style = Stroke(width = strokePx),
             )
 
-            // Contextual highlight border (winning > selected > pulsing destination)
+            // Clean single contextual rim (winning > subtle selected > pulsing destination)
             val accentBorderColor = when {
                 winningTintAlpha > 0.01f -> winnerAccent.copy(alpha = 0.85f * winningTintAlpha)
-                selectedTintAlpha > 0.01f -> activeAccent.copy(alpha = 0.72f * selectedTintAlpha)
-                isAvailableTarget -> activeAccent.copy(alpha = 0.24f + 0.44f * pulseFraction)
+                selectedTintAlpha > 0.01f -> activeAccent.copy(alpha = 0.42f * selectedTintAlpha)
+                isAvailableTarget -> activeAccent.copy(alpha = 0.24f + 0.38f * pulseFraction)
                 else -> Color.Transparent
             }
             if (accentBorderColor.alpha > 0.01f) {
-                val highlightStroke = if (isWinningCell || isSelected) 2.dp.toPx() else 1.4.dp.toPx()
+                val highlightStroke = if (isWinningCell) 2.dp.toPx() else 1.4.dp.toPx()
                 drawRoundRect(
                     color = accentBorderColor,
                     topLeft = Offset(highlightStroke / 2f, highlightStroke / 2f),
@@ -604,6 +609,7 @@ private fun AnimatedBoardPiece(
     isSelected: Boolean,
     isWinningPiece: Boolean,
     isDimmed: Boolean,
+    readyHeartbeatProvider: () -> Float,
 ) {
     val isPreview = LocalInspectionMode.current
     val density = LocalDensity.current
@@ -645,8 +651,8 @@ private fun AnimatedBoardPiece(
         }
     }
 
-    // Physical "lift" when selected for movement
-    val liftFraction by animateFloatAsState(
+    // Physical "lift" when selected for movement (clean 1.10f scale + upward shift + soft shadow)
+    val liftFractionState = animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
         animationSpec = spring(
             dampingRatio = 0.68f,
@@ -655,26 +661,26 @@ private fun AnimatedBoardPiece(
         label = "pieceLift_${piece.id}",
     )
 
-    val stateScale by animateFloatAsState(
+    val stateScaleState = animateFloatAsState(
         targetValue = when {
-            isSelected -> 1.12f
-            isWinningPiece -> 1.07f
+            isSelected -> 1.10f
+            isWinningPiece -> 1.06f
             else -> 1f
         },
         animationSpec = spring(
-            dampingRatio = 0.64f,
+            dampingRatio = 0.66f,
             stiffness = Spring.StiffnessMedium,
         ),
         label = "pieceStateScale_${piece.id}",
     )
 
-    val dimAlpha by animateFloatAsState(
+    val dimAlphaState = animateFloatAsState(
         targetValue = if (isDimmed) 0.34f else 1f,
         animationSpec = tween(durationMillis = 240),
         label = "pieceDimAlpha_${piece.id}",
     )
 
-    val liftUpPx = with(density) { 6.5.dp.toPx() }
+    val liftUpPx = with(density) { 7.dp.toPx() }
     val zOrder = when {
         isSelected -> 4f
         isMoving -> 3f
@@ -693,21 +699,22 @@ private fun AnimatedBoardPiece(
             }
             .size(cellSizeDp)
             .graphicsLayer {
-                val combinedScale = entryScale.value * stateScale
+                val readyBreath = 1f + 0.032f * readyHeartbeatProvider()
+                val combinedScale = entryScale.value * stateScaleState.value * readyBreath
                 scaleX = combinedScale
                 scaleY = combinedScale
-                translationY = -liftUpPx * liftFraction
-                alpha = entryAlpha.value * dimAlpha
+                translationY = -liftUpPx * liftFractionState.value
+                alpha = entryAlpha.value * dimAlphaState.value
             },
         contentAlignment = Alignment.Center,
     ) {
         PieceView(
             player = piece.player,
-            liftFraction = liftFraction,
+            liftProvider = { liftFractionState.value },
+            readyPulseProvider = readyHeartbeatProvider,
             isHighlighted = isSelected || isWinningPiece,
             strokeWidthFraction = 0.20f,
             showDepth = true,
-            showGlow = true,
             modifier = Modifier.fillMaxSize(0.76f),
         )
     }

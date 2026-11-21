@@ -60,6 +60,7 @@ class GameViewModel(
                 lastLanding = syncResult.landingPulse ?: current.lastLanding,
                 scoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX,
                 scoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO,
+                completedRounds = if (newWinner != null) current.completedRounds + 1 else current.completedRounds,
             )
         }
     }
@@ -78,13 +79,19 @@ class GameViewModel(
     fun onResetScores() {
         roundCounter++
         _uiState.update { current ->
-            GameUiState(
+            current.copy(
                 gameState = GameState(gameMode = current.gameState.gameMode),
                 pieces = emptyList(),
                 lastLanding = null,
                 scoreX = 0,
                 scoreO = 0,
             )
+        }
+    }
+
+    fun onToggleSound() {
+        _uiState.update { current ->
+            current.copy(isSoundEnabled = !current.isSoundEnabled)
         }
     }
 

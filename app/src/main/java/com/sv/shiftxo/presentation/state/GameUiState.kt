@@ -23,6 +23,8 @@ data class GameUiState(
     val lastLanding: LandingPulse? = null,
     val scoreX: Int = 0,
     val scoreO: Int = 0,
+    val isSoundEnabled: Boolean = true,
+    val completedRounds: Int = 0,
 ) {
     val remainingPiecesX: Int
         get() = (GameState.MAX_PIECES_PER_PLAYER - gameState.piecesCountFor(Player.X))
@@ -36,6 +38,9 @@ data class GameUiState(
         get() = gameState.phase == GamePhase.MOVEMENT &&
             gameState.selectedCellIndex != null &&
             !gameState.isGameOver
+
+    val showOnboardingHints: Boolean
+        get() = completedRounds == 0
 }
 
 fun GameState.toUiPieces(roundId: Int = 0): List<UiPiece> {
