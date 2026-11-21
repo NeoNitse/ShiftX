@@ -24,6 +24,7 @@ import com.sv.shiftxo.presentation.ui.GameScreen
 import com.sv.shiftxo.presentation.ui.HomeScreen
 import com.sv.shiftxo.presentation.ui.theme.ShiftXOTheme
 import com.sv.shiftxo.presentation.viewmodel.GameViewModel
+import com.sv.shiftxo.presentation.viewmodel.GameViewModelFactory
 
 private enum class ShiftXODestination {
     HOME,
@@ -32,7 +33,9 @@ private enum class ShiftXODestination {
 
 class MainActivity : ComponentActivity() {
 
-    private val gameViewModel: GameViewModel by viewModels()
+    private val gameViewModel: GameViewModel by viewModels {
+        GameViewModelFactory(applicationContext)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,6 +68,8 @@ private fun ShiftXOApp(viewModel: GameViewModel) {
             ShiftXODestination.HOME -> {
                 HomeScreen(
                     initialConfig = uiState.matchConfig,
+                    playerStats = uiState.playerStats,
+                    onResetStats = viewModel::onResetStats,
                     onPlayClick = { config ->
                         viewModel.startNewMatch(config)
                         destination = ShiftXODestination.GAME

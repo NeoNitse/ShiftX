@@ -1,6 +1,9 @@
 package com.sv.shiftxo.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
+import com.sv.shiftxo.data.local.CpuRoundOutcome
+import com.sv.shiftxo.data.local.InMemoryShiftStatsRepository
+import com.sv.shiftxo.data.local.ShiftStatsRepository
 import com.sv.shiftxo.domain.model.CpuDifficulty
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
@@ -14,6 +17,7 @@ import com.sv.shiftxo.presentation.state.GameUiState
 import com.sv.shiftxo.presentation.state.LandingPulse
 import com.sv.shiftxo.presentation.state.LastMove
 import com.sv.shiftxo.presentation.state.MatchConfig
+import com.sv.shiftxo.presentation.state.MatchSeries
 import com.sv.shiftxo.presentation.state.UiPiece
 import com.sv.shiftxo.presentation.state.toUiPieces
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +32,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -38,22 +43,34 @@ class GameViewModel(
     private val checkWinnerUseCase: CheckWinnerUseCase,
     private val handleCellTapUseCase: HandleCellTapUseCase,
     private val computeCpuMoveUseCase: ComputeCpuMoveUseCase,
+    private val repository: ShiftStatsRepository = InMemoryShiftStatsRepository(),
 ) : ViewModel() {
 
-    constructor() : this(CheckWinnerUseCase())
+    constructor(
+        repository: ShiftStatsRepository = InMemoryShiftStatsRepository(),
+    ) : this(
+        checkWinnerUseCase = CheckWinnerUseCase(),
+        repository = repository,
+    )
 
-    private constructor(checkWinnerUseCase: CheckWinnerUseCase) : this(
+    private constructor(
+        checkWinnerUseCase: CheckWinnerUseCase,
+        repository: ShiftStatsRepository,
+    ) : this(
         checkWinnerUseCase = checkWinnerUseCase,
         handleCellTapUseCase = HandleCellTapUseCase(checkWinnerUseCase),
+        repository = repository,
     )
 
     private constructor(
         checkWinnerUseCase: CheckWinnerUseCase,
         handleCellTapUseCase: HandleCellTapUseCase,
+        repository: ShiftStatsRepository,
     ) : this(
         checkWinnerUseCase = checkWinnerUseCase,
         handleCellTapUseCase = handleCellTapUseCase,
         computeCpuMoveUseCase = ComputeCpuMoveUseCase(handleCellTapUseCase),
+        repository = repository,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -68,6 +85,57 @@ class GameViewModel(
 
     private val _feedbackEvents = MutableSharedFlow<GameFeedbackEvent>(extraBufferCapacity = 8)
     val feedbackEvents: SharedFlow<GameFeedbackEvent> = _feedbackEvents.asSharedFlow()
+
+    init {
+        observePlayerStats()
+        loadInitialPreferences()
+    }
+
+    private fun observePlayerStats() {
+        scope.launch {
+            repository.statsFlow.collect { stats ->
+                _uiState.update { current ->
+                    current.copy(playerStats = stats)
+                }
+            }
+        }
+    }
+
+    private fun loadInitialPreferences() {
+        scope.launch {
+            val prefs = repository.preferencesFlow.first()
+            val restoredMode = GameMode.entries.firstOrNull { it.name == prefs.lastMode }
+                ?: GameMode.VS_CPU
+            val restoredDifficulty = CpuDifficulty.entries.firstOrNull { it.name == prefs.lastDifficulty }
+                ?: CpuDifficulty.EASY
+            val restoredSeries = MatchSeries.entries.firstOrNull { it.name == prefs.lastSeries }
+                ?: MatchSeries.BEST_OF_3
+            val restoredConfig = MatchConfig(
+                mode = restoredMode,
+                cpuDifficulty = restoredDifficulty,
+                series = restoredSeries,
+            )
+
+            _uiState.update { current ->
+                val isBoardPristine = current.pieces.isEmpty() && current.scoreX == 0 && current.scoreO == 0
+                current.copy(
+                    matchConfig = if (isBoardPristine) restoredConfig else current.matchConfig,
+                    gameState = if (isBoardPristine) {
+                        current.gameState.copy(gameMode = restoredConfig.mode.toDomainMode())
+                    } else {
+                        current.gameState
+                    },
+                    isSoundEnabled = prefs.isSoundEnabled,
+                    completedRounds = if (prefs.hasCompletedFirstRound) {
+                        maxOf(current.completedRounds, 1)
+                    } else {
+                        current.completedRounds
+                    },
+                    hasLoadedPreferences = true,
+                )
+            }
+        }
+    }
 
     fun startNewMatch(config: MatchConfig) {
         cancelCpuTurn()
@@ -93,6 +161,13 @@ class GameViewModel(
                 seriesTotalMoves = 0,
             )
         }
+        scope.launch {
+            repository.saveMatchConfig(
+                mode = config.mode.name,
+                difficulty = config.cpuDifficulty.name,
+                series = config.series.name,
+            )
+        }
     }
 
     fun onRematchSeries() {
@@ -101,6 +176,12 @@ class GameViewModel(
 
     fun startSeriesWithDifficulty(difficulty: CpuDifficulty) {
         startNewMatch(_uiState.value.matchConfig.copy(cpuDifficulty = difficulty))
+    }
+
+    fun onResetStats() {
+        scope.launch {
+            repository.resetStats()
+        }
     }
 
     fun onExitToHome() {
@@ -131,10 +212,12 @@ class GameViewModel(
 
         var eventsToEmit: List<GameFeedbackEvent> = emptyList()
         var moveCompleted = false
+        var completedRoundStats: CompletedRoundStats? = null
 
         _uiState.update { current ->
             eventsToEmit = emptyList()
             moveCompleted = false
+            completedRoundStats = null
 
             if (isHumanInputBlocked(current)) return@update current
 
@@ -200,6 +283,16 @@ class GameViewModel(
                 scoreO = newScoreO,
             )
             val roundEnded = newWinner != null || isDrawEnded
+            if (roundEnded) {
+                completedRoundStats = CompletedRoundStats(
+                    mode = current.matchConfig.mode,
+                    difficulty = current.matchConfig.cpuDifficulty,
+                    winner = newWinner,
+                    humanWonCpuSeries = current.seriesWinner == null &&
+                        seriesWinner == Player.X &&
+                        current.matchConfig.mode == GameMode.VS_CPU,
+                )
+            }
 
             val recordedLastMove = syncResult.movedPieceId?.let { pieceId ->
                 syncResult.landingPulse?.let { landing ->
@@ -235,6 +328,7 @@ class GameViewModel(
         if (moveCompleted) {
             roundMoveCount++
         }
+        completedRoundStats?.let { persistCompletedRound(it) }
         eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
 
         if (moveCompleted) {
@@ -289,8 +383,13 @@ class GameViewModel(
     }
 
     fun onToggleSound() {
+        var updatedSoundEnabled = true
         _uiState.update { current ->
-            current.copy(isSoundEnabled = !current.isSoundEnabled)
+            updatedSoundEnabled = !current.isSoundEnabled
+            current.copy(isSoundEnabled = updatedSoundEnabled)
+        }
+        scope.launch {
+            repository.saveSoundEnabled(updatedSoundEnabled)
         }
     }
 
@@ -298,6 +397,39 @@ class GameViewModel(
         cancelCpuTurn()
         scope.cancel()
         super.onCleared()
+    }
+
+    private data class CompletedRoundStats(
+        val mode: GameMode,
+        val difficulty: CpuDifficulty,
+        val winner: Player?,
+        val humanWonCpuSeries: Boolean,
+    )
+
+    private fun persistCompletedRound(info: CompletedRoundStats) {
+        scope.launch {
+            repository.markFirstRoundCompleted()
+            when (info.mode) {
+                GameMode.VS_CPU -> {
+                    val outcome = when (info.winner) {
+                        Player.X -> CpuRoundOutcome.WIN
+                        Player.O -> CpuRoundOutcome.LOSS
+                        null -> CpuRoundOutcome.DRAW
+                    }
+                    repository.recordCpuRoundResult(
+                        difficulty = info.difficulty.name,
+                        outcome = outcome,
+                    )
+                    if (info.humanWonCpuSeries) {
+                        repository.recordCpuSeriesWin()
+                    }
+                }
+
+                GameMode.LOCAL_TWO_PLAYERS -> {
+                    repository.recordLocalRound()
+                }
+            }
+        }
     }
 
     private fun isHumanInputBlocked(state: GameUiState): Boolean {
@@ -314,11 +446,13 @@ class GameViewModel(
         var eventsToEmit: List<GameFeedbackEvent> = emptyList()
         var moveCompleted = false
         var stateChanged = false
+        var completedRoundStats: CompletedRoundStats? = null
 
         _uiState.update { current ->
             eventsToEmit = emptyList()
             moveCompleted = false
             stateChanged = false
+            completedRoundStats = null
 
             val previousState = current.gameState
             if (previousState.isGameOver || current.seriesWinner != null) return@update current
@@ -377,6 +511,16 @@ class GameViewModel(
                 scoreO = newScoreO,
             )
             val roundEnded = newWinner != null || isDrawEnded
+            if (roundEnded) {
+                completedRoundStats = CompletedRoundStats(
+                    mode = current.matchConfig.mode,
+                    difficulty = current.matchConfig.cpuDifficulty,
+                    winner = newWinner,
+                    humanWonCpuSeries = current.seriesWinner == null &&
+                        seriesWinner == Player.X &&
+                        current.matchConfig.mode == GameMode.VS_CPU,
+                )
+            }
 
             val recordedLastMove = syncResult.movedPieceId?.let { pieceId ->
                 LastMove(
@@ -410,6 +554,7 @@ class GameViewModel(
         if (moveCompleted) {
             roundMoveCount++
         }
+        completedRoundStats?.let { persistCompletedRound(it) }
         eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
         return stateChanged
     }

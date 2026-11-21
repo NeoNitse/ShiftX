@@ -60,6 +60,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sv.shiftxo.data.local.PlayerStats
 import com.sv.shiftxo.domain.model.CpuDifficulty
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.presentation.state.GameMode
@@ -69,6 +70,7 @@ import com.sv.shiftxo.presentation.state.displayLabel
 import com.sv.shiftxo.presentation.ui.components.PieceView
 import com.sv.shiftxo.presentation.ui.components.ShiftActionButton
 import com.sv.shiftxo.presentation.ui.components.ShiftPlayIcon
+import com.sv.shiftxo.presentation.ui.components.StatsBottomSheet
 import com.sv.shiftxo.presentation.ui.shaders.AmbientMeshBackground
 import com.sv.shiftxo.presentation.ui.theme.CardTopRim
 import com.sv.shiftxo.presentation.ui.theme.CellWellTop
@@ -90,11 +92,14 @@ fun HomeScreen(
     initialConfig: MatchConfig,
     onPlayClick: (MatchConfig) -> Unit,
     modifier: Modifier = Modifier,
+    playerStats: PlayerStats = PlayerStats(),
+    onResetStats: () -> Unit = {},
 ) {
     var selectedMode by remember(initialConfig) { mutableStateOf(initialConfig.mode) }
     var selectedDifficulty by remember(initialConfig) { mutableStateOf(initialConfig.cpuDifficulty) }
     var selectedSeries by remember(initialConfig) { mutableStateOf(initialConfig.series) }
     var showHowToPlayDialog by remember { mutableStateOf(false) }
+    var showStatsSheet by remember { mutableStateOf(false) }
 
     val activeAccent = if (selectedMode == GameMode.VS_CPU) PlayerXColor else PlayerOColor
     val animatedCtaAccent by animateColorAsState(
@@ -120,13 +125,15 @@ fun HomeScreen(
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Discreet top-right "Cómo jugar" pill
+                // Discreet top-right Stats & "Cómo jugar" controls
                 Row(
                     modifier = Modifier
                         .widthIn(max = 440.dp)
                         .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    HomeStatsButton(onClick = { showStatsSheet = true })
                     HomeHelpPill(onClick = { showHowToPlayDialog = true })
                 }
 
@@ -141,7 +148,7 @@ fun HomeScreen(
                 ) {
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    HomeBrandHero()
+                    HomeBrandHero(currentCpuStreak = playerStats.currentCpuStreak)
 
                     Spacer(modifier = Modifier.height(34.dp))
 
@@ -255,6 +262,72 @@ fun HomeScreen(
 
         if (showHowToPlayDialog) {
             HomeHowToPlayDialog(onDismiss = { showHowToPlayDialog = false })
+        }
+
+        if (showStatsSheet) {
+            StatsBottomSheet(
+                stats = playerStats,
+                onResetStats = onResetStats,
+                onDismiss = { showStatsSheet = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeStatsButton(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        SurfaceElevatedTop.copy(alpha = 0.78f),
+                        SurfaceElevatedBottom.copy(alpha = 0.86f),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(CardTopRim, SubtleOutline.copy(alpha = 0.90f)),
+                ),
+                shape = CircleShape,
+            )
+            .semantics { contentDescription = "Estadísticas" }
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        StatsBarChartIcon(
+            tint = TextHudBright,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun StatsBarChartIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val barWidth = size.width * 0.20f
+        val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val bottom = size.height * 0.88f
+
+        val bars = listOf(
+            Pair(size.width * 0.14f, size.height * 0.44f),
+            Pair(size.width * 0.40f, size.height * 0.74f),
+            Pair(size.width * 0.66f, size.height * 0.58f),
+        )
+        bars.forEach { (left, barHeight) ->
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(left, bottom - barHeight),
+                size = Size(barWidth, barHeight),
+                cornerRadius = radius,
+            )
         }
     }
 }
@@ -440,7 +513,9 @@ private fun HowToPlayBullet(
 }
 
 @Composable
-private fun HomeBrandHero() {
+private fun HomeBrandHero(
+    currentCpuStreak: Int,
+) {
     val emblemShape = RoundedCornerShape(18.dp)
     val brandStyle = MaterialTheme.typography.headlineLarge.copy(
         fontSize = 40.sp,
@@ -531,6 +606,41 @@ private fun HomeBrandHero() {
             maxLines = 1,
             softWrap = false,
         )
+
+        if (currentCpuStreak >= 2) {
+            Row(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clip(CircleShape)
+                    .background(PlayerXContainer.copy(alpha = 0.72f))
+                    .border(
+                        width = 1.dp,
+                        color = PlayerXColor.copy(alpha = 0.55f),
+                        shape = CircleShape,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(PlayerXColor),
+                )
+                Text(
+                    text = "Racha vs CPU: $currentCpuStreak",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = PlayerXColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
     }
 }
 
@@ -800,6 +910,12 @@ private fun HomeScreenVsCpuPreview() {
                 mode = GameMode.VS_CPU,
                 cpuDifficulty = CpuDifficulty.EASY,
                 series = MatchSeries.BEST_OF_3,
+            ),
+            playerStats = PlayerStats(
+                cpuWinsEasy = 4,
+                cpuWinsMedium = 2,
+                currentCpuStreak = 3,
+                bestCpuStreak = 5,
             ),
             onPlayClick = {},
         )

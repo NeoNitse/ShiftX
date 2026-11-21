@@ -1,0 +1,15 @@
+package com.sv.shiftxo.data.local
+
+data class UserPreferences(
+    val lastMode: String = DEFAULT_MODE,
+    val lastDifficulty: String = DEFAULT_DIFFICULTY,
+    val lastSeries: String = DEFAULT_SERIES,
+    val isSoundEnabled: Boolean = true,
+    val hasCompletedFirstRound: Boolean = false,
+) {
+    companion object {
+        const val DEFAULT_MODE = "VS_CPU"
+        const val DEFAULT_DIFFICULTY = "EASY"
+        const val DEFAULT_SERIES = "BEST_OF_3"
+    }
+}

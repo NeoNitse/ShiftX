@@ -1,5 +1,6 @@
 package com.sv.shiftxo.presentation.state
 
+import com.sv.shiftxo.data.local.PlayerStats
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
@@ -34,6 +35,8 @@ data class GameUiState(
     val seriesTotalMoves: Int = 0,
     val isSoundEnabled: Boolean = true,
     val completedRounds: Int = 0,
+    val playerStats: PlayerStats = PlayerStats(),
+    val hasLoadedPreferences: Boolean = false,
 ) {
     val remainingPiecesX: Int
         get() = (GameState.MAX_PIECES_PER_PLAYER - gameState.piecesCountFor(Player.X))
