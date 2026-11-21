@@ -101,6 +101,7 @@ fun BoardGrid(
     onDragPickup: () -> Unit,
     onDragInvalidDrop: () -> Unit,
     modifier: Modifier = Modifier,
+    isInputEnabled: Boolean = true,
 ) {
     val isPreview = LocalInspectionMode.current
     val boardShape = RoundedCornerShape(BoardCornerRadius)
@@ -208,6 +209,7 @@ fun BoardGrid(
 
             val latestGameState = rememberUpdatedState(gameState)
             val latestPieces = rememberUpdatedState(pieces)
+            val latestInputEnabled = rememberUpdatedState(isInputEnabled)
             val latestOnCellTap = rememberUpdatedState(onCellTap)
             val latestOnDragMove = rememberUpdatedState(onDragMove)
             val latestOnDragPickup = rememberUpdatedState(onDragPickup)
@@ -341,6 +343,7 @@ fun BoardGrid(
                     .pointerInput(fullSpanPx) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            if (!latestInputEnabled.value) return@awaitEachGesture
                             val state = latestGameState.value
                             if (state.isGameOver) return@awaitEachGesture
 

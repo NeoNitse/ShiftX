@@ -22,10 +22,13 @@ data class GameUiState(
     val gameState: GameState = GameState(),
     val pieces: List<UiPiece> = emptyList(),
     val lastLanding: LandingPulse? = null,
+    val matchConfig: MatchConfig = MatchConfig(),
     val scoreX: Int = 0,
     val scoreO: Int = 0,
     val draws: Int = 0,
     val startingPlayer: Player = Player.X,
+    val isCpuThinking: Boolean = false,
+    val seriesWinner: Player? = null,
     val isSoundEnabled: Boolean = true,
     val completedRounds: Int = 0,
 ) {
@@ -44,6 +47,15 @@ data class GameUiState(
 
     val showOnboardingHints: Boolean
         get() = completedRounds == 0
+
+    val isCpuTurn: Boolean
+        get() = matchConfig.mode == GameMode.VS_CPU &&
+            gameState.currentPlayer == Player.O &&
+            !gameState.isGameOver &&
+            seriesWinner == null
+
+    val isBoardInputEnabled: Boolean
+        get() = !isCpuThinking && !isCpuTurn && !gameState.isGameOver && seriesWinner == null
 }
 
 fun GameState.toUiPieces(roundId: Int = 0): List<UiPiece> {

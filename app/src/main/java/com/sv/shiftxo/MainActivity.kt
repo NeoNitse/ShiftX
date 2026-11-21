@@ -7,9 +7,28 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import com.sv.shiftxo.presentation.ui.GameScreen
+import com.sv.shiftxo.presentation.ui.HomeScreen
 import com.sv.shiftxo.presentation.ui.theme.ShiftXOTheme
 import com.sv.shiftxo.presentation.viewmodel.GameViewModel
+
+private enum class ShiftXODestination {
+    HOME,
+    GAME,
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -23,7 +42,44 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             ShiftXOTheme {
-                GameScreen(viewModel = gameViewModel)
+                ShiftXOApp(viewModel = gameViewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShiftXOApp(viewModel: GameViewModel) {
+    val uiState by viewModel.uiState.collectAsState()
+    var destination by rememberSaveable { mutableStateOf(ShiftXODestination.HOME) }
+
+    AnimatedContent(
+        targetState = destination,
+        transitionSpec = {
+            (fadeIn(tween(260)) + scaleIn(initialScale = 0.97f, animationSpec = tween(260))) togetherWith
+                (fadeOut(tween(180)) + scaleOut(targetScale = 0.99f, animationSpec = tween(180)))
+        },
+        label = "appNavigationTransition",
+    ) { currentDestination ->
+        when (currentDestination) {
+            ShiftXODestination.HOME -> {
+                HomeScreen(
+                    initialConfig = uiState.matchConfig,
+                    onPlayClick = { config ->
+                        viewModel.startNewMatch(config)
+                        destination = ShiftXODestination.GAME
+                    },
+                )
+            }
+
+            ShiftXODestination.GAME -> {
+                GameScreen(
+                    viewModel = viewModel,
+                    onNavigateHome = {
+                        viewModel.onExitToHome()
+                        destination = ShiftXODestination.HOME
+                    },
+                )
             }
         }
     }

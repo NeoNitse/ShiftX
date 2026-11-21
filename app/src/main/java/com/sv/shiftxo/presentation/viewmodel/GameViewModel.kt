@@ -5,12 +5,21 @@ import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.domain.usecase.CheckWinnerUseCase
+import com.sv.shiftxo.domain.usecase.ComputeCpuMoveUseCase
 import com.sv.shiftxo.domain.usecase.HandleCellTapUseCase
 import com.sv.shiftxo.presentation.state.GameFeedbackEvent
+import com.sv.shiftxo.presentation.state.GameMode
 import com.sv.shiftxo.presentation.state.GameUiState
 import com.sv.shiftxo.presentation.state.LandingPulse
+import com.sv.shiftxo.presentation.state.MatchConfig
 import com.sv.shiftxo.presentation.state.UiPiece
 import com.sv.shiftxo.presentation.state.toUiPieces
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -18,10 +27,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
 class GameViewModel(
     private val checkWinnerUseCase: CheckWinnerUseCase,
     private val handleCellTapUseCase: HandleCellTapUseCase,
+    private val computeCpuMoveUseCase: ComputeCpuMoveUseCase,
 ) : ViewModel() {
 
     constructor() : this(CheckWinnerUseCase())
@@ -30,6 +44,18 @@ class GameViewModel(
         checkWinnerUseCase = checkWinnerUseCase,
         handleCellTapUseCase = HandleCellTapUseCase(checkWinnerUseCase),
     )
+
+    private constructor(
+        checkWinnerUseCase: CheckWinnerUseCase,
+        handleCellTapUseCase: HandleCellTapUseCase,
+    ) : this(
+        checkWinnerUseCase = checkWinnerUseCase,
+        handleCellTapUseCase = handleCellTapUseCase,
+        computeCpuMoveUseCase = ComputeCpuMoveUseCase(handleCellTapUseCase),
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var cpuTurnJob: Job? = null
 
     private var roundCounter: Int = 0
     private var landingCounter: Int = 0
@@ -41,90 +67,58 @@ class GameViewModel(
     private val _feedbackEvents = MutableSharedFlow<GameFeedbackEvent>(extraBufferCapacity = 8)
     val feedbackEvents: SharedFlow<GameFeedbackEvent> = _feedbackEvents.asSharedFlow()
 
-    fun onCellTap(index: Int) {
-        var eventsToEmit: List<GameFeedbackEvent> = emptyList()
-        var moveCompleted = false
-
+    fun startNewMatch(config: MatchConfig) {
+        cancelCpuTurn()
+        roundCounter++
+        roundMoveCount = 0
         _uiState.update { current ->
-            eventsToEmit = emptyList()
-            moveCompleted = false
-
-            val previousState = current.gameState
-            if (previousState.isGameOver) return@update current
-
-            val updatedGameState = handleCellTapUseCase(previousState, index)
-            if (updatedGameState == previousState) return@update current
-
-            val syncResult = syncPieces(
-                currentPieces = current.pieces,
-                previousBoard = previousState.board,
-                updatedBoard = updatedGameState.board,
-                roundId = roundCounter,
-                isDragDrop = false,
-            )
-
-            val landing = syncResult.landingPulse
-            if (landing == null) {
-                // Selection / deselection / switch in MOVEMENT phase
-                eventsToEmit = listOf(GameFeedbackEvent.PieceSelected)
-                return@update current.copy(gameState = updatedGameState)
-            }
-
-            moveCompleted = true
-            val nextMoveStep = roundMoveCount + 1
-
-            val winResult = if (updatedGameState.winner != null) {
-                checkWinnerUseCase(updatedGameState.board)
-            } else {
-                null
-            }
-            val newWinner = winResult?.winner ?: updatedGameState.winner
-            val isDrawEnded = updatedGameState.isDraw && newWinner == null
-
-            eventsToEmit = buildList {
-                if (landing.isMove) {
-                    add(GameFeedbackEvent.PieceMoved(nextMoveStep))
-                } else {
-                    add(GameFeedbackEvent.PiecePlaced(nextMoveStep))
-                }
-                if (newWinner != null) {
-                    add(GameFeedbackEvent.RoundWon(newWinner))
-                } else if (isDrawEnded) {
-                    add(GameFeedbackEvent.RoundDrawn)
-                }
-            }
-
             current.copy(
-                gameState = updatedGameState,
-                pieces = syncResult.pieces,
-                lastLanding = landing,
-                scoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX,
-                scoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO,
-                draws = if (isDrawEnded) current.draws + 1 else current.draws,
-                completedRounds = if (newWinner != null || isDrawEnded) {
-                    current.completedRounds + 1
-                } else {
-                    current.completedRounds
-                },
+                gameState = GameState(
+                    currentPlayer = Player.X,
+                    gameMode = config.mode.toDomainMode(),
+                ),
+                pieces = emptyList(),
+                lastLanding = null,
+                matchConfig = config,
+                scoreX = 0,
+                scoreO = 0,
+                draws = 0,
+                startingPlayer = Player.X,
+                isCpuThinking = false,
+                seriesWinner = null,
             )
         }
+    }
 
-        if (moveCompleted) {
-            roundMoveCount++
+    fun onRematchSeries() {
+        startNewMatch(_uiState.value.matchConfig)
+    }
+
+    fun onExitToHome() {
+        cancelCpuTurn()
+    }
+
+    fun onCellTap(index: Int) {
+        if (isHumanInputBlocked(_uiState.value)) return
+        val changed = applyCellTapInternal(index)
+        if (changed) {
+            scheduleCpuTurnIfNeeded()
         }
-        eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
     }
 
     fun onDragPickup() {
+        if (isHumanInputBlocked(_uiState.value)) return
         _feedbackEvents.tryEmit(GameFeedbackEvent.PieceSelected)
     }
 
     fun onDragInvalidDrop() {
+        if (isHumanInputBlocked(_uiState.value)) return
         _feedbackEvents.tryEmit(GameFeedbackEvent.InvalidAction)
     }
 
     fun onDragMove(fromIndex: Int, toIndex: Int) {
         if (fromIndex == toIndex) return
+        if (isHumanInputBlocked(_uiState.value)) return
 
         var eventsToEmit: List<GameFeedbackEvent> = emptyList()
         var moveCompleted = false
@@ -133,8 +127,10 @@ class GameViewModel(
             eventsToEmit = emptyList()
             moveCompleted = false
 
+            if (isHumanInputBlocked(current)) return@update current
+
             val previousState = current.gameState
-            if (previousState.isGameOver || previousState.phase != GamePhase.MOVEMENT) {
+            if (previousState.phase != GamePhase.MOVEMENT) {
                 return@update current
             }
             if (previousState.board.getOrNull(fromIndex) != previousState.currentPlayer) {
@@ -185,13 +181,23 @@ class GameViewModel(
                 }
             }
 
+            val newScoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX
+            val newScoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO
+            val seriesWinner = resolveSeriesWinner(
+                currentSeriesWinner = current.seriesWinner,
+                targetWins = current.matchConfig.series.targetWins,
+                scoreX = newScoreX,
+                scoreO = newScoreO,
+            )
+
             current.copy(
                 gameState = updatedGameState,
                 pieces = syncResult.pieces,
                 lastLanding = syncResult.landingPulse ?: current.lastLanding,
-                scoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX,
-                scoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO,
+                scoreX = newScoreX,
+                scoreO = newScoreO,
                 draws = if (isDrawEnded) current.draws + 1 else current.draws,
+                seriesWinner = seriesWinner,
                 completedRounds = if (newWinner != null || isDrawEnded) {
                     current.completedRounds + 1
                 } else {
@@ -204,9 +210,14 @@ class GameViewModel(
             roundMoveCount++
         }
         eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
+
+        if (moveCompleted) {
+            scheduleCpuTurnIfNeeded()
+        }
     }
 
     fun onPlayAgain() {
+        cancelCpuTurn()
         roundCounter++
         roundMoveCount = 0
         _uiState.update { current ->
@@ -214,23 +225,26 @@ class GameViewModel(
             current.copy(
                 gameState = GameState(
                     currentPlayer = nextStarter,
-                    gameMode = current.gameState.gameMode,
+                    gameMode = current.matchConfig.mode.toDomainMode(),
                 ),
                 pieces = emptyList(),
                 lastLanding = null,
                 startingPlayer = nextStarter,
+                isCpuThinking = false,
             )
         }
+        scheduleCpuTurnIfNeeded()
     }
 
     fun onResetScores() {
+        cancelCpuTurn()
         roundCounter++
         roundMoveCount = 0
         _uiState.update { current ->
             current.copy(
                 gameState = GameState(
                     currentPlayer = Player.X,
-                    gameMode = current.gameState.gameMode,
+                    gameMode = current.matchConfig.mode.toDomainMode(),
                 ),
                 pieces = emptyList(),
                 lastLanding = null,
@@ -238,6 +252,8 @@ class GameViewModel(
                 scoreO = 0,
                 draws = 0,
                 startingPlayer = Player.X,
+                isCpuThinking = false,
+                seriesWinner = null,
             )
         }
     }
@@ -245,6 +261,184 @@ class GameViewModel(
     fun onToggleSound() {
         _uiState.update { current ->
             current.copy(isSoundEnabled = !current.isSoundEnabled)
+        }
+    }
+
+    override fun onCleared() {
+        cancelCpuTurn()
+        scope.cancel()
+        super.onCleared()
+    }
+
+    private fun isHumanInputBlocked(state: GameUiState): Boolean {
+        if (state.isCpuThinking) return true
+        if (state.seriesWinner != null) return true
+        if (state.gameState.isGameOver) return true
+        if (state.matchConfig.mode == GameMode.VS_CPU && state.gameState.currentPlayer == Player.O) {
+            return true
+        }
+        return false
+    }
+
+    private fun applyCellTapInternal(index: Int): Boolean {
+        var eventsToEmit: List<GameFeedbackEvent> = emptyList()
+        var moveCompleted = false
+        var stateChanged = false
+
+        _uiState.update { current ->
+            eventsToEmit = emptyList()
+            moveCompleted = false
+            stateChanged = false
+
+            val previousState = current.gameState
+            if (previousState.isGameOver || current.seriesWinner != null) return@update current
+
+            val updatedGameState = handleCellTapUseCase(previousState, index)
+            if (updatedGameState == previousState) return@update current
+
+            stateChanged = true
+
+            val syncResult = syncPieces(
+                currentPieces = current.pieces,
+                previousBoard = previousState.board,
+                updatedBoard = updatedGameState.board,
+                roundId = roundCounter,
+                isDragDrop = false,
+            )
+
+            val landing = syncResult.landingPulse
+            if (landing == null) {
+                // Selection / deselection / switch in MOVEMENT phase
+                eventsToEmit = listOf(GameFeedbackEvent.PieceSelected)
+                return@update current.copy(gameState = updatedGameState)
+            }
+
+            moveCompleted = true
+            val nextMoveStep = roundMoveCount + 1
+
+            val winResult = if (updatedGameState.winner != null) {
+                checkWinnerUseCase(updatedGameState.board)
+            } else {
+                null
+            }
+            val newWinner = winResult?.winner ?: updatedGameState.winner
+            val isDrawEnded = updatedGameState.isDraw && newWinner == null
+
+            eventsToEmit = buildList {
+                if (landing.isMove) {
+                    add(GameFeedbackEvent.PieceMoved(nextMoveStep))
+                } else {
+                    add(GameFeedbackEvent.PiecePlaced(nextMoveStep))
+                }
+                if (newWinner != null) {
+                    add(GameFeedbackEvent.RoundWon(newWinner))
+                } else if (isDrawEnded) {
+                    add(GameFeedbackEvent.RoundDrawn)
+                }
+            }
+
+            val newScoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX
+            val newScoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO
+            val seriesWinner = resolveSeriesWinner(
+                currentSeriesWinner = current.seriesWinner,
+                targetWins = current.matchConfig.series.targetWins,
+                scoreX = newScoreX,
+                scoreO = newScoreO,
+            )
+
+            current.copy(
+                gameState = updatedGameState,
+                pieces = syncResult.pieces,
+                lastLanding = landing,
+                scoreX = newScoreX,
+                scoreO = newScoreO,
+                draws = if (isDrawEnded) current.draws + 1 else current.draws,
+                seriesWinner = seriesWinner,
+                completedRounds = if (newWinner != null || isDrawEnded) {
+                    current.completedRounds + 1
+                } else {
+                    current.completedRounds
+                },
+            )
+        }
+
+        if (moveCompleted) {
+            roundMoveCount++
+        }
+        eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
+        return stateChanged
+    }
+
+    private fun scheduleCpuTurnIfNeeded() {
+        val snapshot = _uiState.value
+        if (snapshot.matchConfig.mode != GameMode.VS_CPU) return
+        if (snapshot.gameState.currentPlayer != Player.O) return
+        if (snapshot.gameState.isGameOver || snapshot.seriesWinner != null) return
+
+        cpuTurnJob?.cancel()
+        val roundToken = roundCounter
+
+        cpuTurnJob = scope.launch {
+            _uiState.update { it.copy(isCpuThinking = true) }
+
+            val desiredPauseMs = Random.nextLong(CPU_MIN_THINK_MS, CPU_MAX_THINK_MS + 1L)
+            val startTimeMs = System.currentTimeMillis()
+            val stateToSolve = _uiState.value.gameState
+            val difficulty = _uiState.value.matchConfig.cpuDifficulty
+
+            val cpuMove = withContext(Dispatchers.Default) {
+                computeCpuMoveUseCase(stateToSolve, difficulty)
+            }
+
+            val elapsedMs = System.currentTimeMillis() - startTimeMs
+            val remainingMs = (desiredPauseMs - elapsedMs).coerceAtLeast(0L)
+            if (remainingMs > 0L) {
+                delay(remainingMs)
+            }
+
+            if (!isActive || roundCounter != roundToken || cpuMove == null) {
+                _uiState.update { it.copy(isCpuThinking = false) }
+                return@launch
+            }
+
+            if (cpuMove.fromIndex == null) {
+                applyCellTapInternal(cpuMove.toIndex)
+            } else {
+                // Step 1: lift CPU piece visually + pickup audio/haptics
+                applyCellTapInternal(cpuMove.fromIndex)
+                delay(CPU_MOVE_LIFT_PAUSE_MS)
+                if (!isActive || roundCounter != roundToken) {
+                    _uiState.update { it.copy(isCpuThinking = false) }
+                    return@launch
+                }
+                // Step 2: glide piece to target cell via Spring Physics
+                applyCellTapInternal(cpuMove.toIndex)
+            }
+
+            _uiState.update { it.copy(isCpuThinking = false) }
+        }
+    }
+
+    private fun cancelCpuTurn() {
+        cpuTurnJob?.cancel()
+        cpuTurnJob = null
+        _uiState.update { current ->
+            if (current.isCpuThinking) current.copy(isCpuThinking = false) else current
+        }
+    }
+
+    private fun resolveSeriesWinner(
+        currentSeriesWinner: Player?,
+        targetWins: Int?,
+        scoreX: Int,
+        scoreO: Int,
+    ): Player? {
+        if (currentSeriesWinner != null) return currentSeriesWinner
+        if (targetWins == null) return null
+        return when {
+            scoreX >= targetWins -> Player.X
+            scoreO >= targetWins -> Player.O
+            else -> null
         }
     }
 
@@ -335,5 +529,11 @@ class GameViewModel(
             pieces = GameState(board = updatedBoard).toUiPieces(roundId = roundId),
             landingPulse = null,
         )
+    }
+
+    companion object {
+        private const val CPU_MIN_THINK_MS = 420L
+        private const val CPU_MAX_THINK_MS = 550L
+        private const val CPU_MOVE_LIFT_PAUSE_MS = 280L
     }
 }

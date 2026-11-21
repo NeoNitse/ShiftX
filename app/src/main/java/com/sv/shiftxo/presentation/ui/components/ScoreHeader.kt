@@ -3,8 +3,13 @@ package com.sv.shiftxo.presentation.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,7 +39,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +57,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,11 +66,14 @@ import androidx.compose.ui.unit.sp
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
+import com.sv.shiftxo.presentation.state.GameMode
+import com.sv.shiftxo.presentation.state.MatchConfig
 import com.sv.shiftxo.presentation.ui.theme.CardTopRim
 import com.sv.shiftxo.presentation.ui.theme.CellWellTop
 import com.sv.shiftxo.presentation.ui.theme.SubtleOutline
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedBottom
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedTop
+import com.sv.shiftxo.presentation.ui.theme.TextMuted
 import com.sv.shiftxo.presentation.ui.theme.TextScoreInactive
 import com.sv.shiftxo.presentation.ui.theme.TextSecondary
 import com.sv.shiftxo.presentation.ui.theme.accentColor
@@ -81,10 +93,20 @@ fun ScoreHeader(
     isDraw: Boolean,
     remainingPiecesX: Int,
     remainingPiecesO: Int,
+    matchConfig: MatchConfig,
+    isCpuThinking: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val isXHighlighted = (!isDraw && winner == null && currentPlayer == Player.X) || winner == Player.X
     val isOHighlighted = (!isDraw && winner == null && currentPlayer == Player.O) || winner == Player.O
+    val targetWins = matchConfig.series.targetWins
+    val isVsCpu = matchConfig.mode == GameMode.VS_CPU
+
+    val cpuPulseState = if (isVsCpu && isCpuThinking) {
+        rememberCpuThinkingPulse()
+    } else {
+        null
+    }
 
     Box(
         modifier = modifier
@@ -115,10 +137,13 @@ fun ScoreHeader(
             ScoreHalf(
                 player = Player.X,
                 score = scoreX,
+                targetWins = targetWins,
                 phase = phase,
                 remainingPieces = remainingPiecesX,
                 isHighlighted = isXHighlighted,
                 isNeutralDraw = isDraw,
+                isCpuSide = false,
+                thinkingPulseProvider = { 0f },
                 mirrorLayout = false,
                 modifier = Modifier
                     .weight(1f)
@@ -130,10 +155,13 @@ fun ScoreHeader(
             ScoreHalf(
                 player = Player.O,
                 score = scoreO,
+                targetWins = targetWins,
                 phase = phase,
                 remainingPieces = remainingPiecesO,
                 isHighlighted = isOHighlighted,
                 isNeutralDraw = isDraw,
+                isCpuSide = isVsCpu,
+                thinkingPulseProvider = { cpuPulseState?.value ?: 0f },
                 mirrorLayout = true,
                 modifier = Modifier
                     .weight(1f)
@@ -141,6 +169,23 @@ fun ScoreHeader(
             )
         }
     }
+}
+
+@Composable
+private fun rememberCpuThinkingPulse(): State<Float> {
+    val isPreview = LocalInspectionMode.current
+    if (isPreview) return remember { mutableFloatStateOf(0.75f) }
+
+    val transition = rememberInfiniteTransition(label = "cpuThinkingTransition")
+    return transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 680, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "cpuThinkingPulse",
+    )
 }
 
 @Composable
@@ -192,10 +237,13 @@ private fun CenterDividerOrDraws(draws: Int) {
 private fun ScoreHalf(
     player: Player,
     score: Int,
+    targetWins: Int?,
     phase: GamePhase,
     remainingPieces: Int,
     isHighlighted: Boolean,
     isNeutralDraw: Boolean,
+    isCpuSide: Boolean,
+    thinkingPulseProvider: () -> Float,
     mirrorLayout: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -238,7 +286,10 @@ private fun ScoreHalf(
     )
 
     val accessibilityLabel = buildString {
-        append("Jugador ${player.name}, $score puntos")
+        append(if (isCpuSide) "CPU" else "Jugador ${player.name}")
+        append(", $score")
+        if (targetWins != null) append(" de $targetWins")
+        append(" puntos")
         if (phase == GamePhase.PLACEMENT) {
             append(", $remainingPieces fichas por colocar")
         } else {
@@ -257,18 +308,20 @@ private fun ScoreHalf(
             .background(bgColor)
             .drawBehind {
                 val glow = glowStrengthState.value
-                if (glow > 0.01f) {
+                val cpuPulse = thinkingPulseProvider()
+                val totalGlow = (glow * 0.24f + cpuPulse * 0.20f).coerceIn(0f, 0.45f)
+                if (totalGlow > 0.01f) {
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                accent.copy(alpha = 0.24f * glow),
+                                accent.copy(alpha = totalGlow),
                                 Color.Transparent,
                             ),
                             center = Offset(
                                 x = if (mirrorLayout) size.width * 0.78f else size.width * 0.22f,
                                 y = size.height / 2f,
                             ),
-                            radius = size.maxDimension * 0.72f,
+                            radius = size.maxDimension * (0.72f + 0.14f * cpuPulse),
                         ),
                     )
                 }
@@ -278,7 +331,7 @@ private fun ScoreHalf(
                 color = borderColor,
                 shape = PillHalfShape,
             )
-            .padding(horizontal = 11.dp),
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -287,18 +340,19 @@ private fun ScoreHalf(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             if (!mirrorLayout) {
-                // Left half (X): [Icon X] + [Score X] tightly paired on left, phase indicator toward center
+                // Left half (X): [Icon X] + [Score X] paired on left, phase indicator toward center
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PieceView(
                         player = player,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                         isHighlighted = isHighlighted,
                         strokeWidthFraction = 0.23f,
                         showDepth = false,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    ScoreDigit(
+                    Spacer(modifier = Modifier.width(7.dp))
+                    ScoreDigitWithGoal(
                         score = score,
+                        targetWins = targetWins,
                         color = scoreColor,
                         playerName = player.name,
                     )
@@ -312,7 +366,7 @@ private fun ScoreHalf(
                     playerName = player.name,
                 )
             } else {
-                // Right half (O) mirrored: phase indicator toward center, [Score O] + [Icon O] paired on right
+                // Right half (O) mirrored: phase indicator toward center, [Score O] + [Icon O / CPU] on right
                 PhaseReserveIndicator(
                     phase = phase,
                     remainingPieces = remainingPieces,
@@ -322,19 +376,42 @@ private fun ScoreHalf(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ScoreDigit(
+                    ScoreDigitWithGoal(
                         score = score,
+                        targetWins = targetWins,
                         color = scoreColor,
                         playerName = player.name,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    PieceView(
-                        player = player,
-                        modifier = Modifier.size(20.dp),
-                        isHighlighted = isHighlighted,
-                        strokeWidthFraction = 0.23f,
-                        showDepth = false,
-                    )
+                    Spacer(modifier = Modifier.width(7.dp))
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        PieceView(
+                            player = player,
+                            modifier = Modifier.size(if (isCpuSide) 16.dp else 19.dp),
+                            isHighlighted = isHighlighted,
+                            strokeWidthFraction = 0.24f,
+                            showDepth = false,
+                        )
+                        if (isCpuSide) {
+                            Text(
+                                text = "CPU",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 8.5.sp,
+                                    lineHeight = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.4.sp,
+                                ),
+                                color = if (isHighlighted) accent else TextSecondary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = 0.72f + 0.28f * thinkingPulseProvider()
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -342,8 +419,9 @@ private fun ScoreHalf(
 }
 
 @Composable
-private fun ScoreDigit(
+private fun ScoreDigitWithGoal(
     score: Int,
+    targetWins: Int?,
     color: Color,
     playerName: String,
 ) {
@@ -364,32 +442,52 @@ private fun ScoreDigit(
         previousScore = score
     }
 
-    Box(
-        modifier = Modifier.graphicsLayer {
-            val scale = bounceScale.value
-            scaleX = scale
-            scaleY = scale
-        },
-        contentAlignment = Alignment.Center,
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(1.dp),
     ) {
-        AnimatedContent(
-            targetState = score,
-            transitionSpec = {
-                (slideInVertically { it / 2 } + fadeIn(tween(190))) togetherWith
-                    (slideOutVertically { -it / 2 } + fadeOut(tween(140)))
+        Box(
+            modifier = Modifier.graphicsLayer {
+                val scale = bounceScale.value
+                scaleX = scale
+                scaleY = scale
             },
-            label = "scoreDigit_$playerName",
-        ) { animatedScore ->
+            contentAlignment = Alignment.Center,
+        ) {
+            AnimatedContent(
+                targetState = score,
+                transitionSpec = {
+                    (slideInVertically { it / 2 } + fadeIn(tween(190))) togetherWith
+                        (slideOutVertically { -it / 2 } + fadeOut(tween(140)))
+                },
+                label = "scoreDigit_$playerName",
+            ) { animatedScore ->
+                Text(
+                    text = animatedScore.toString(),
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = color,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
+        if (targetWins != null) {
             Text(
-                text = animatedScore.toString(),
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                text = "/$targetWins",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum",
                 ),
-                color = color,
+                color = TextMuted,
                 maxLines = 1,
                 softWrap = false,
+                modifier = Modifier.padding(bottom = 3.dp),
             )
         }
     }
@@ -414,7 +512,7 @@ private fun PhaseReserveIndicator(
         when (currentPhase) {
             GamePhase.PLACEMENT -> {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     repeat(GameState.MAX_PIECES_PER_PLAYER) { index ->
@@ -428,7 +526,7 @@ private fun PhaseReserveIndicator(
 
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(6.5.dp)
                                 .clip(CircleShape)
                                 .background(dotColor)
                                 .border(width = 0.85.dp, color = borderColor, shape = CircleShape),
@@ -440,7 +538,7 @@ private fun PhaseReserveIndicator(
             GamePhase.MOVEMENT -> {
                 SwapArrowsIcon(
                     tint = if (isActive) accent else TextSecondary.copy(alpha = 0.85f),
-                    modifier = Modifier.size(width = 21.dp, height = 15.dp),
+                    modifier = Modifier.size(width = 20.dp, height = 14.dp),
                 )
             }
         }
