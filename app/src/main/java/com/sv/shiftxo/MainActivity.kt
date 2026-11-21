@@ -71,6 +71,7 @@ private fun ShiftXOApp(viewModel: GameViewModel) {
                     playerStats = uiState.playerStats,
                     todayDateKey = uiState.todayDateKey,
                     todayPuzzleNumber = uiState.todayPuzzleNumber,
+                    reduceAnimations = uiState.reduceAnimations,
                     onDailyChallengeClick = {
                         viewModel.startDailyChallenge()
                         destination = ShiftXODestination.GAME

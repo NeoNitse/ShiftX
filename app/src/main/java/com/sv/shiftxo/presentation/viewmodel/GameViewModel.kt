@@ -145,6 +145,9 @@ class GameViewModel(
                         current.gameState
                     },
                     isSoundEnabled = prefs.isSoundEnabled,
+                    isHapticsEnabled = prefs.isHapticsEnabled,
+                    reduceAnimations = prefs.reduceAnimations,
+                    hasSeenShiftTip = prefs.hasSeenShiftTip,
                     completedRounds = if (prefs.hasCompletedFirstRound) {
                         maxOf(current.completedRounds, 1)
                     } else {
@@ -279,16 +282,39 @@ class GameViewModel(
     }
 
     fun onCellTap(index: Int) {
-        if (isHumanInputBlocked(_uiState.value)) return
+        val snapshot = _uiState.value
+        if (isHumanInputBlocked(snapshot)) return
+        val wasMovementPhase = snapshot.gameState.phase == GamePhase.MOVEMENT && !snapshot.isDailyChallengeMode
         val changed = applyCellTapInternal(index)
         if (changed) {
+            if (wasMovementPhase) {
+                markShiftTipSeenIfNeeded()
+            }
             scheduleCpuTurnIfNeeded()
         }
     }
 
     fun onDragPickup() {
-        if (isHumanInputBlocked(_uiState.value)) return
+        val snapshot = _uiState.value
+        if (isHumanInputBlocked(snapshot)) return
+        if (!snapshot.isDailyChallengeMode && snapshot.gameState.phase == GamePhase.MOVEMENT) {
+            markShiftTipSeenIfNeeded()
+        }
         _feedbackEvents.tryEmit(GameFeedbackEvent.PieceSelected)
+    }
+
+    fun onDismissShiftTip() {
+        markShiftTipSeenIfNeeded()
+    }
+
+    private fun markShiftTipSeenIfNeeded() {
+        if (_uiState.value.hasSeenShiftTip) return
+        _uiState.update { current ->
+            if (current.hasSeenShiftTip) current else current.copy(hasSeenShiftTip = true)
+        }
+        scope.launch {
+            repository.markShiftTipSeen()
+        }
     }
 
     fun onDragInvalidDrop() {
@@ -523,6 +549,28 @@ class GameViewModel(
         }
         scope.launch {
             repository.saveSoundEnabled(updatedSoundEnabled)
+        }
+    }
+
+    fun onToggleHaptics() {
+        var updatedHapticsEnabled = true
+        _uiState.update { current ->
+            updatedHapticsEnabled = !current.isHapticsEnabled
+            current.copy(isHapticsEnabled = updatedHapticsEnabled)
+        }
+        scope.launch {
+            repository.saveHapticsEnabled(updatedHapticsEnabled)
+        }
+    }
+
+    fun onToggleReduceAnimations() {
+        var updatedReduce = false
+        _uiState.update { current ->
+            updatedReduce = !current.reduceAnimations
+            current.copy(reduceAnimations = updatedReduce)
+        }
+        scope.launch {
+            repository.saveReduceAnimations(updatedReduce)
         }
     }
 

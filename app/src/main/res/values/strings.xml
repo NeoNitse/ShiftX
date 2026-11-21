@@ -1,3 +1,181 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- App & Common -->
     <string name="app_name">ShiftXO</string>
+    <string name="label_cpu">CPU</string>
+    <string name="action_play">Play</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_got_it">Got it</string>
+    <string name="action_home">Home</string>
+    <string name="action_back_to_home">Back to home</string>
+
+    <!-- Difficulty & Match Formats -->
+    <string name="difficulty_easy">Easy</string>
+    <string name="difficulty_medium">Medium</string>
+    <string name="difficulty_hard">Hard</string>
+    <string name="difficulty_master">Master</string>
+
+    <string name="series_free">Free play</string>
+    <string name="series_best_of_3">Best of 3</string>
+    <string name="series_best_of_5">Best of 5</string>
+
+    <string name="series_hud_free">Free</string>
+    <string name="series_hud_first_to_2">First to 2</string>
+    <string name="series_hud_first_to_3">First to 3</string>
+
+    <!-- Home -->
+    <string name="home_tagline">3 pieces · Place and slide</string>
+    <string name="home_cpu_streak_pill">Win streak vs CPU: %1$d</string>
+    <string name="home_mode_vs_cpu_title">vs CPU</string>
+    <string name="home_mode_vs_cpu_subtitle">You (X) vs AI (O)</string>
+    <string name="home_mode_local_title">2 Players</string>
+    <string name="home_mode_local_subtitle">Same device</string>
+    <string name="home_label_difficulty">Difficulty</string>
+    <string name="home_label_format">Format</string>
+    <string name="home_how_to_play_button">How to play</string>
+    <string name="a11y_open_stats">Statistics</string>
+
+    <!-- Daily Challenge -->
+    <string name="daily_title_prefix">Daily Challenge </string>
+    <string name="daily_title_numbered">Daily Challenge #%1$d</string>
+    <string name="daily_subtitle_goal">Win in 2 moves</string>
+    <string name="daily_card_subtitle">Win in 2 moves</string>
+    <string name="daily_card_subtitle_with_streak">Win in 2 moves · Streak: %1$dd</string>
+    <string name="daily_badge_done">Done ✓</string>
+    <string name="daily_moves_remaining">Moves left: %1$d</string>
+    <string name="daily_hud_cpu_replying">CPU replying…</string>
+    <string name="daily_hud_you_play_x">You play as X</string>
+    <string name="daily_attempt_badge">Attempt %1$d</string>
+    <string name="daily_status_solved">Challenge cleared!</string>
+    <string name="daily_status_cpu_won">CPU found a line</string>
+    <string name="daily_status_out_of_moves">Out of moves · Try again</string>
+    <string name="daily_status_prompt">Slide an X piece · Win in 2 moves</string>
+    <string name="daily_action_retry">Retry</string>
+    <string name="daily_solved_title">Daily #%1$d cleared!</string>
+    <string name="daily_solved_subtitle">Daily Challenge · Won in 2 moves</string>
+    <string name="daily_attempts_one">1 attempt</string>
+    <string name="daily_attempts_other">%1$d attempts</string>
+    <string name="daily_attempts_label">Attempts</string>
+    <string name="daily_streak_days_one">1 day</string>
+    <string name="daily_streak_days_other">%1$d days</string>
+    <string name="daily_streak_label">Daily streak</string>
+    <string name="daily_action_share">Share</string>
+    <string name="daily_action_practice_again">Practice again</string>
+    <string name="daily_share_chooser_title">Share Daily Challenge</string>
+    <string name="daily_share_header">ShiftXO · Daily Challenge #%1$d</string>
+    <string name="daily_share_stats_one">Solved in 1 try · Streak: %1$dd</string>
+    <string name="daily_share_stats_other">Solved in %1$d tries · Streak: %2$dd</string>
+    <string name="a11y_daily_card_completed">Daily Challenge %1$d completed</string>
+    <string name="a11y_daily_card_play">Play Daily Challenge %1$d</string>
+
+    <!-- Game & HUD -->
+    <string name="game_mode_tag_vs_cpu">CPU · %1$s · %2$s</string>
+    <string name="game_mode_tag_local">2 Players · %1$s</string>
+    <string name="game_status_cpu_wins_round">CPU wins the round!</string>
+    <string name="game_status_player_wins_round">%1$s wins the round!</string>
+    <string name="game_status_draw_threefold">Draw · Threefold repetition</string>
+    <string name="game_status_draw_move_limit_explicit">Draw · 30-move limit</string>
+    <string name="game_status_repetition_warning">2nd repetition · 1 more draws</string>
+    <string name="game_shift_live_tip">Tap or drag any of your pieces to any empty space</string>
+    <string name="game_status_cpu_turn">CPU\'s turn…</string>
+    <string name="game_status_place_3">Place 3 pieces</string>
+    <string name="game_status_place_2">Place 2 more</string>
+    <string name="game_status_place_1">Place 1 more</string>
+    <string name="game_status_pick_empty_onboarding">Pick any empty square</string>
+    <string name="game_status_tap_or_drag_onboarding">Tap or drag a piece</string>
+    <string name="game_status_pick_empty_compact">Pick any open square</string>
+    <string name="game_status_slide_compact">Slide to any open square</string>
+    <string name="game_action_next_round">Next round</string>
+    <string name="game_action_replay">Replay</string>
+    <string name="game_action_watch_last_move">Watch last move</string>
+    <string name="game_action_rematch">Rematch</string>
+
+    <!-- Series Finale -->
+    <string name="series_title_you_won">You won the series!</string>
+    <string name="series_title_cpu_won">CPU won the series</string>
+    <string name="series_title_player_won">%1$s wins the series!</string>
+    <string name="series_subtitle_vs_cpu">%1$s · CPU %2$s</string>
+    <string name="series_subtitle_local">%1$s · 2 Players</string>
+    <string name="series_suggest_harder">Step up to %1$s</string>
+    <string name="series_suggest_easier">Drop to %1$s</string>
+    <string name="series_stat_rounds_one">1 round</string>
+    <string name="series_stat_rounds_other">%1$d rounds</string>
+    <string name="series_stat_moves_suffix"> · %1$d moves</string>
+    <string name="series_stat_draws_one_suffix"> · 1 draw</string>
+    <string name="series_stat_draws_other_suffix"> · %1$d draws</string>
+
+    <!-- Stats -->
+    <string name="stats_title">Statistics</string>
+    <string name="stats_subtitle">CPU, daily challenge and local summary</string>
+    <string name="stats_metric_current_streak">Current streak</string>
+    <string name="stats_metric_best_streak">Best streak</string>
+    <string name="stats_metric_win_rate">Win rate</string>
+    <string name="stats_overview_wins">Wins</string>
+    <string name="stats_overview_draws">Draws</string>
+    <string name="stats_overview_losses">Losses</string>
+    <string name="stats_overview_series">Series</string>
+    <string name="stats_section_by_difficulty">Wins by difficulty</string>
+    <string name="stats_badge_mastered">★ Mastered</string>
+    <string name="stats_section_daily">Daily Challenge</string>
+    <string name="stats_daily_solved">Solved</string>
+    <string name="stats_daily_streak">Daily streak</string>
+    <string name="stats_daily_best_streak">Best streak</string>
+    <string name="stats_local_rounds_one">2 Players · 1 round</string>
+    <string name="stats_local_rounds_other">2 Players · %1$d rounds</string>
+    <string name="stats_action_reset">Reset statistics</string>
+    <string name="stats_reset_dialog_title">Reset statistics?</string>
+    <string name="stats_reset_dialog_body">Your streaks, daily challenges, wins and recorded rounds will be cleared. Your mode and sound preferences will be kept.</string>
+
+    <!-- How to Play -->
+    <string name="howto_dialog_title">How to play ShiftXO</string>
+    <string name="howto_step1_bold">1. Place your 3 pieces: </string>
+    <string name="howto_step1_body">take turns placing your 3 pieces on the board.</string>
+    <string name="howto_step2_bold">2. Shift phase: </string>
+    <string name="howto_step2_body_prefix">tap or drag one of your pieces; </string>
+    <string name="howto_step2_body_highlight">you can slide your piece to any empty square (not just adjacent ones)</string>
+    <string name="howto_step2_body_suffix">.</string>
+    <string name="howto_step3_bold">3. Win with 3 in a row: </string>
+    <string name="howto_step3_body">horizontal, vertical or diagonal before your opponent.</string>
+    <string name="howto_card_title">How to play</string>
+    <string name="howto_card_phase1">Phase 1 · Place: take turns placing your 3 pieces on the board.</string>
+    <string name="howto_card_phase2">Phase 2 · Shift: tap or drag any of your pieces to any empty square to make 3 in a row.</string>
+
+    <!-- Settings & Dialogs -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_toggle_sound">Sound</string>
+    <string name="settings_toggle_haptics">Haptics</string>
+    <string name="settings_toggle_reduce_animations">Reduce animations</string>
+    <string name="settings_toggle_reduce_animations_subtitle">Simpler effects and faster transitions</string>
+    <string name="settings_go_home_title">Change mode / Home</string>
+    <string name="settings_go_home_subtitle">Choose vs CPU, 2 Players or series format</string>
+    <string name="settings_daily_go_home_title">Back to home</string>
+    <string name="settings_daily_go_home_subtitle">Return to the ShiftXO main menu</string>
+    <string name="settings_reset_round_title">Restart current round</string>
+    <string name="settings_reset_round_subtitle">Clear the board while keeping the score</string>
+    <string name="settings_daily_retry_title">Retry challenge</string>
+    <string name="settings_daily_retry_subtitle">Reset the board to the initial puzzle position</string>
+    <string name="settings_reset_scores_title">Reset score (0-0)</string>
+    <string name="settings_reset_scores_subtitle">Set all scores back to zero</string>
+    <string name="dialog_reset_scores_title">Reset score?</string>
+    <string name="dialog_reset_scores_body">The score will reset to 0 - 0 and a new round will begin.</string>
+
+    <!-- Accessibility -->
+    <string name="a11y_mute_sound">Mute sound</string>
+    <string name="a11y_unmute_sound">Unmute sound</string>
+    <string name="a11y_open_settings">Settings</string>
+    <string name="a11y_draws_one">1 draw</string>
+    <string name="a11y_draws_other">%1$d draws</string>
+    <string name="a11y_player_label">Player %1$s</string>
+    <string name="a11y_score_points">%1$d points</string>
+    <string name="a11y_score_points_of_target">%1$d of %2$d points</string>
+    <string name="a11y_pieces_left_to_place">%1$d pieces left to place</string>
+    <string name="a11y_movement_phase">movement phase</string>
+    <string name="a11y_active_turn">active</string>
+    <string name="a11y_board_cell_prefix">Square %1$d, </string>
+    <string name="a11y_board_cell_piece">piece %1$s</string>
+    <string name="a11y_board_cell_available">available target</string>
+    <string name="a11y_board_cell_empty">empty</string>
+    <string name="a11y_board_cell_selected">, selected</string>
+    <string name="a11y_board_cell_winning">, winning line</string>
 </resources>

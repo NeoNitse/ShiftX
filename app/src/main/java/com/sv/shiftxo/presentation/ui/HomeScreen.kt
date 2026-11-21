@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,13 +63,14 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sv.shiftxo.R
 import com.sv.shiftxo.data.local.PlayerStats
 import com.sv.shiftxo.domain.model.CpuDifficulty
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.presentation.state.GameMode
 import com.sv.shiftxo.presentation.state.MatchConfig
 import com.sv.shiftxo.presentation.state.MatchSeries
-import com.sv.shiftxo.presentation.state.displayLabel
+import com.sv.shiftxo.presentation.state.labelRes
 import com.sv.shiftxo.presentation.ui.components.PieceView
 import com.sv.shiftxo.presentation.ui.components.ShiftActionButton
 import com.sv.shiftxo.presentation.ui.components.ShiftPlayIcon
@@ -97,6 +99,7 @@ fun HomeScreen(
     playerStats: PlayerStats = PlayerStats(),
     todayDateKey: String = "",
     todayPuzzleNumber: Int = 1,
+    reduceAnimations: Boolean = false,
     onDailyChallengeClick: () -> Unit = {},
     onResetStats: () -> Unit = {},
 ) {
@@ -118,6 +121,7 @@ fun HomeScreen(
     Box(modifier = modifier.fillMaxSize()) {
         AmbientMeshBackground(
             accentColor = activeAccent,
+            reduceAnimations = reduceAnimations,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -174,8 +178,8 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         ModeCard(
-                            title = "Contra CPU",
-                            subtitle = "Tú (X) vs IA (O)",
+                            title = stringResource(R.string.home_mode_vs_cpu_title),
+                            subtitle = stringResource(R.string.home_mode_vs_cpu_subtitle),
                             accent = PlayerXColor,
                             container = PlayerXContainer,
                             isSelected = selectedMode == GameMode.VS_CPU,
@@ -187,8 +191,8 @@ fun HomeScreen(
                         )
 
                         ModeCard(
-                            title = "2 Jugadores",
-                            subtitle = "Mismo dispositivo",
+                            title = stringResource(R.string.home_mode_local_title),
+                            subtitle = stringResource(R.string.home_mode_local_subtitle),
                             accent = PlayerOColor,
                             container = PlayerOContainer,
                             isSelected = selectedMode == GameMode.LOCAL_TWO_PLAYERS,
@@ -212,11 +216,11 @@ fun HomeScreen(
                                 .padding(top = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            SelectorLabel(text = "Dificultad")
+                            SelectorLabel(text = stringResource(R.string.home_label_difficulty))
                             SegmentedPillRow(
                                 items = CpuDifficulty.entries,
                                 selectedItem = selectedDifficulty,
-                                labelFor = { it.displayLabel() },
+                                labelFor = { stringResource(it.labelRes()) },
                                 accent = PlayerXColor,
                                 container = PlayerXContainer,
                                 onSelect = { selectedDifficulty = it },
@@ -231,11 +235,11 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        SelectorLabel(text = "Formato")
+                        SelectorLabel(text = stringResource(R.string.home_label_format))
                         SegmentedPillRow(
                             items = MatchSeries.entries,
                             selectedItem = selectedSeries,
-                            labelFor = { it.displayLabel() },
+                            labelFor = { stringResource(it.labelRes()) },
                             accent = activeAccent,
                             container = if (selectedMode == GameMode.VS_CPU) PlayerXContainer else PlayerOContainer,
                             onSelect = { selectedSeries = it },
@@ -253,7 +257,7 @@ fun HomeScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     ShiftActionButton(
-                        text = "Jugar",
+                        text = stringResource(R.string.action_play),
                         accentColor = animatedCtaAccent,
                         compact = false,
                         onClick = {
@@ -292,6 +296,7 @@ fun HomeScreen(
 
 @Composable
 private fun HomeStatsButton(onClick: () -> Unit) {
+    val statsContentDesc = stringResource(R.string.a11y_open_stats)
     Box(
         modifier = Modifier
             .size(34.dp)
@@ -311,7 +316,7 @@ private fun HomeStatsButton(onClick: () -> Unit) {
                 ),
                 shape = CircleShape,
             )
-            .semantics { contentDescription = "Estadísticas" }
+            .semantics { contentDescription = statsContentDesc }
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -351,6 +356,7 @@ private fun StatsBarChartIcon(
 @Composable
 private fun HomeHelpPill(onClick: () -> Unit) {
     val pillShape = CircleShape
+    val howToPlayLabel = stringResource(R.string.home_how_to_play_button)
     Row(
         modifier = Modifier
             .clip(pillShape)
@@ -369,7 +375,7 @@ private fun HomeHelpPill(onClick: () -> Unit) {
                 ),
                 shape = pillShape,
             )
-            .semantics { contentDescription = "Cómo jugar" }
+            .semantics { contentDescription = howToPlayLabel }
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -394,7 +400,7 @@ private fun HomeHelpPill(onClick: () -> Unit) {
             )
         }
         Text(
-            text = "Cómo jugar",
+            text = howToPlayLabel,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -408,6 +414,15 @@ private fun HomeHelpPill(onClick: () -> Unit) {
 
 @Composable
 private fun HomeHowToPlayDialog(onDismiss: () -> Unit) {
+    val step1Bold = stringResource(R.string.howto_step1_bold)
+    val step1Body = stringResource(R.string.howto_step1_body)
+    val step2Bold = stringResource(R.string.howto_step2_bold)
+    val step2Prefix = stringResource(R.string.howto_step2_body_prefix)
+    val step2Highlight = stringResource(R.string.howto_step2_body_highlight)
+    val step2Suffix = stringResource(R.string.howto_step2_body_suffix)
+    val step3Bold = stringResource(R.string.howto_step3_bold)
+    val step3Body = stringResource(R.string.howto_step3_body)
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SurfaceElevated,
@@ -416,7 +431,7 @@ private fun HomeHowToPlayDialog(onDismiss: () -> Unit) {
         shape = RoundedCornerShape(24.dp),
         title = {
             Text(
-                text = "Cómo jugar a ShiftXO",
+                text = stringResource(R.string.howto_dialog_title),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
@@ -443,9 +458,9 @@ private fun HomeHowToPlayDialog(onDismiss: () -> Unit) {
                     },
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
-                            append("1. Coloca tus 3 fichas: ")
+                            append(step1Bold)
                         }
-                        append("alterna turnos hasta poner tus 3 piezas en el tablero.")
+                        append(step1Body)
                     },
                 )
 
@@ -461,13 +476,13 @@ private fun HomeHowToPlayDialog(onDismiss: () -> Unit) {
                     },
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
-                            append("2. Fase Shift: ")
+                            append(step2Bold)
                         }
-                        append("toca o arrastra una de tus fichas; ")
+                        append(step2Prefix)
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
-                            append("puedes deslizar tu ficha a cualquier casilla vacía (no solo las adyacentes)")
+                            append(step2Highlight)
                         }
-                        append(".")
+                        append(step2Suffix)
                     },
                 )
 
@@ -482,9 +497,9 @@ private fun HomeHowToPlayDialog(onDismiss: () -> Unit) {
                     },
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
-                            append("3. Gana con 3 en línea: ")
+                            append(step3Bold)
                         }
-                        append("horizontal, vertical o diagonal antes que tu rival.")
+                        append(step3Body)
                     },
                 )
             }
@@ -492,7 +507,7 @@ private fun HomeHowToPlayDialog(onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text(
-                    text = "Entendido",
+                    text = stringResource(R.string.action_got_it),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     color = PlayerXColor,
                     maxLines = 1,
@@ -613,7 +628,7 @@ private fun HomeBrandHero(
         }
 
         Text(
-            text = "3 fichas · Coloca y desliza",
+            text = stringResource(R.string.home_tagline),
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.3.sp,
@@ -645,7 +660,7 @@ private fun HomeBrandHero(
                         .background(PlayerXColor),
                 )
                 Text(
-                    text = "Racha vs CPU: $currentCpuStreak",
+                    text = stringResource(R.string.home_cpu_streak_pill, currentCpuStreak),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -672,11 +687,15 @@ private fun DailyChallengeCard(
     val accent = if (isCompletedToday) PlayerOColor else PlayerXColor
     val container = if (isCompletedToday) PlayerOContainer else PlayerXContainer
 
-    val subtitle = buildString {
-        append("Gana en 2 jugadas")
-        if (dailyCurrentStreak > 0) {
-            append(" · Racha: ${dailyCurrentStreak}d")
-        }
+    val subtitle = if (dailyCurrentStreak > 0) {
+        stringResource(R.string.daily_card_subtitle_with_streak, dailyCurrentStreak)
+    } else {
+        stringResource(R.string.daily_card_subtitle)
+    }
+    val cardContentDesc = if (isCompletedToday) {
+        stringResource(R.string.a11y_daily_card_completed, puzzleNumber)
+    } else {
+        stringResource(R.string.a11y_daily_card_play, puzzleNumber)
     }
 
     Row(
@@ -702,11 +721,7 @@ private fun DailyChallengeCard(
                 shape = cardShape,
             )
             .semantics {
-                contentDescription = if (isCompletedToday) {
-                    "Reto Diario $puzzleNumber completado"
-                } else {
-                    "Jugar Reto Diario $puzzleNumber"
-                }
+                contentDescription = cardContentDesc
             }
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -733,7 +748,7 @@ private fun DailyChallengeCard(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = "Reto Diario #$puzzleNumber",
+                text = stringResource(R.string.daily_title_numbered, puzzleNumber),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
@@ -771,7 +786,9 @@ private fun DailyChallengeCard(
                 )
             }
             Text(
-                text = if (isCompletedToday) "Completado ✓" else "Jugar",
+                text = stringResource(
+                    if (isCompletedToday) R.string.daily_badge_done else R.string.action_play,
+                ),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -935,7 +952,7 @@ private fun SelectorLabel(text: String) {
 private fun <T> SegmentedPillRow(
     items: List<T>,
     selectedItem: T,
-    labelFor: (T) -> String,
+    labelFor: @Composable (T) -> String,
     accent: Color,
     container: Color,
     onSelect: (T) -> Unit,
@@ -954,20 +971,21 @@ private fun <T> SegmentedPillRow(
     ) {
         items.forEach { item ->
             val isSelected = item == selectedItem
+            val itemLabel = labelFor(item)
             val bg by animateColorAsState(
                 targetValue = if (isSelected) container.copy(alpha = 0.90f) else Color.Transparent,
                 animationSpec = tween(200),
-                label = "segBg_${labelFor(item)}",
+                label = "segBg_$itemLabel",
             )
             val border by animateColorAsState(
                 targetValue = if (isSelected) accent.copy(alpha = 0.72f) else Color.Transparent,
                 animationSpec = tween(200),
-                label = "segBorder_${labelFor(item)}",
+                label = "segBorder_$itemLabel",
             )
             val textColor by animateColorAsState(
                 targetValue = if (isSelected) Color.White else TextSecondary,
                 animationSpec = tween(200),
-                label = "segText_${labelFor(item)}",
+                label = "segText_$itemLabel",
             )
 
             Box(
@@ -981,7 +999,7 @@ private fun <T> SegmentedPillRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = labelFor(item),
+                    text = itemLabel,
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontSize = 12.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,

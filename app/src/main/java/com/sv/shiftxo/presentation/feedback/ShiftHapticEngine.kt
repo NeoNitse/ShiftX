@@ -8,6 +8,9 @@ import android.os.VibratorManager
 
 class ShiftHapticEngine(context: Context) {
 
+    @Volatile
+    var isEnabled: Boolean = true
+
     private val vibrator: Vibrator? = resolveVibrator(context.applicationContext)
 
     fun onPickUp() {
@@ -81,6 +84,7 @@ class ShiftHapticEngine(context: Context) {
     }
 
     private inline fun vibrateSafely(action: (Vibrator) -> Unit) {
+        if (!isEnabled) return
         val vib = vibrator ?: return
         runCatching {
             if (vib.hasVibrator()) {

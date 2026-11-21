@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalInspectionMode
 
 @Composable
-fun isAgslSupported(): Boolean {
-    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !LocalInspectionMode.current
+fun isAgslSupported(reduceAnimations: Boolean = false): Boolean {
+    return !reduceAnimations &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        !LocalInspectionMode.current
 }

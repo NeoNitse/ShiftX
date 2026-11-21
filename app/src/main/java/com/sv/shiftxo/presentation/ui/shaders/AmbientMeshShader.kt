@@ -102,14 +102,18 @@ half4 main(float2 fragCoord) {
 fun AmbientMeshBackground(
     accentColor: Color,
     modifier: Modifier = Modifier,
+    reduceAnimations: Boolean = false,
 ) {
     val animatedAccent by animateColorAsState(
         targetValue = accentColor,
-        animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+        animationSpec = tween(
+            durationMillis = if (reduceAnimations) 220 else 720,
+            easing = FastOutSlowInEasing,
+        ),
         label = "ambientMeshAccent",
     )
 
-    if (isAgslSupported() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    if (isAgslSupported(reduceAnimations) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         AgslAmbientMeshBackground(
             accentColor = animatedAccent,
             modifier = modifier,

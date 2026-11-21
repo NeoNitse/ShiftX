@@ -5,7 +5,10 @@ data class UserPreferences(
     val lastDifficulty: String = DEFAULT_DIFFICULTY,
     val lastSeries: String = DEFAULT_SERIES,
     val isSoundEnabled: Boolean = true,
+    val isHapticsEnabled: Boolean = true,
+    val reduceAnimations: Boolean = false,
     val hasCompletedFirstRound: Boolean = false,
+    val hasSeenShiftTip: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_MODE = "VS_CPU"

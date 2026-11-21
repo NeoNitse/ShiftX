@@ -58,11 +58,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sv.shiftxo.R
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
@@ -199,6 +201,11 @@ private fun CenterDividerOrDraws(draws: Int) {
         label = "drawsDividerTransition",
     ) { hasDraws ->
         if (hasDraws) {
+            val drawsDescription = if (draws == 1) {
+                stringResource(R.string.a11y_draws_one)
+            } else {
+                stringResource(R.string.a11y_draws_other, draws)
+            }
             Box(
                 modifier = Modifier
                     .padding(horizontal = 4.dp)
@@ -206,7 +213,7 @@ private fun CenterDividerOrDraws(draws: Int) {
                     .background(CellWellTop.copy(alpha = 0.90f))
                     .border(0.9.dp, SubtleOutline.copy(alpha = 0.90f), RoundedCornerShape(10.dp))
                     .padding(horizontal = 7.dp, vertical = 4.dp)
-                    .semantics { contentDescription = "$draws empates" },
+                    .semantics { contentDescription = drawsDescription },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -286,20 +293,23 @@ private fun ScoreHalf(
         label = "scoreTextColor_${player.name}",
     )
 
-    val accessibilityLabel = buildString {
-        append(if (isCpuSide) "CPU" else "Jugador ${player.name}")
-        append(", $score")
-        if (targetWins != null) append(" de $targetWins")
-        append(" puntos")
-        if (phase == GamePhase.PLACEMENT) {
-            append(", $remainingPieces fichas por colocar")
-        } else {
-            append(", fase de movimiento")
-        }
-        if (isHighlighted) {
-            append(", activo")
-        }
+    val sideName = if (isCpuSide) {
+        stringResource(R.string.label_cpu)
+    } else {
+        stringResource(R.string.a11y_player_label, player.name)
     }
+    val scoreText = if (targetWins != null) {
+        stringResource(R.string.a11y_score_points_of_target, score, targetWins)
+    } else {
+        stringResource(R.string.a11y_score_points, score)
+    }
+    val phaseText = if (phase == GamePhase.PLACEMENT) {
+        stringResource(R.string.a11y_pieces_left_to_place, remainingPieces)
+    } else {
+        stringResource(R.string.a11y_movement_phase)
+    }
+    val activeSuffix = if (isHighlighted) ", ${stringResource(R.string.a11y_active_turn)}" else ""
+    val accessibilityLabel = "$sideName, $scoreText, $phaseText$activeSuffix"
 
     Box(
         modifier = modifier
@@ -403,7 +413,7 @@ private fun ScoreHalf(
                         )
                         if (isCpuSide) {
                             Text(
-                                text = "CPU",
+                                text = stringResource(R.string.label_cpu),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 9.sp,
                                     lineHeight = 10.sp,

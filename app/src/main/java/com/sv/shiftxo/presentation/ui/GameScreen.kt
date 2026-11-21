@@ -1,5 +1,7 @@
 package com.sv.shiftxo.presentation.ui
 
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -15,6 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,8 +31,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +44,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -64,8 +71,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -74,6 +83,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sv.shiftxo.R
 import com.sv.shiftxo.data.local.PlayerStats
 import com.sv.shiftxo.domain.model.CpuDifficulty
 import com.sv.shiftxo.domain.model.DailyPuzzle
@@ -91,8 +101,8 @@ import com.sv.shiftxo.presentation.state.LandingPulse
 import com.sv.shiftxo.presentation.state.LastMove
 import com.sv.shiftxo.presentation.state.MatchConfig
 import com.sv.shiftxo.presentation.state.MatchSeries
-import com.sv.shiftxo.presentation.state.displayLabel
-import com.sv.shiftxo.presentation.state.hudLabel
+import com.sv.shiftxo.presentation.state.hudLabelRes
+import com.sv.shiftxo.presentation.state.labelRes
 import com.sv.shiftxo.presentation.state.nextEasier
 import com.sv.shiftxo.presentation.state.nextHarder
 import com.sv.shiftxo.presentation.state.toUiPieces
@@ -126,12 +136,13 @@ import com.sv.shiftxo.presentation.ui.theme.containerColor
 import com.sv.shiftxo.presentation.viewmodel.GameViewModel
 import kotlinx.coroutines.delay
 
-private val FloatingStatusHeight = 48.dp
+private val FloatingStatusHeight = 52.dp
 private val StatusToBoardSpacing = 8.dp
 private val ErgonomicBoardTopBias = 14.dp
 private val BottomZoneHeight = 64.dp
 private const val SERIES_OVERLAY_INITIAL_DELAY_MS = 1200L
 private const val DAILY_OVERLAY_INITIAL_DELAY_MS = 1100L
+private const val REDUCED_OVERLAY_DELAY_MS = 400L
 private const val SERIES_OVERLAY_POST_REPLAY_DELAY_MS = 900L
 
 @Composable
@@ -157,6 +168,7 @@ fun GameScreen(
 
     SideEffect {
         soundEngine?.isEnabled = uiState.isSoundEnabled
+        hapticEngine?.isEnabled = uiState.isHapticsEnabled
     }
 
     DisposableEffect(soundEngine) {
@@ -218,6 +230,9 @@ fun GameScreen(
         onChangeDifficultyAndRematch = viewModel::startSeriesWithDifficulty,
         onResetScores = viewModel::onResetScores,
         onToggleSound = viewModel::onToggleSound,
+        onToggleHaptics = viewModel::onToggleHaptics,
+        onToggleReduceAnimations = viewModel::onToggleReduceAnimations,
+        onDismissShiftTip = viewModel::onDismissShiftTip,
         onNavigateHome = onNavigateHome,
         onReplayPickupFeedback = {
             soundEngine?.playPickUp()
@@ -257,6 +272,9 @@ fun GameScreenContent(
     onChangeDifficultyAndRematch: (CpuDifficulty) -> Unit = {},
     onResetScores: () -> Unit,
     onToggleSound: () -> Unit,
+    onToggleHaptics: () -> Unit = {},
+    onToggleReduceAnimations: () -> Unit = {},
+    onDismissShiftTip: () -> Unit = {},
     onNavigateHome: () -> Unit = {},
     onReplayPickupFeedback: () -> Unit = {},
     onReplayLandFeedback: (isMove: Boolean) -> Unit = {},
@@ -264,6 +282,7 @@ fun GameScreenContent(
     modifier: Modifier = Modifier,
 ) {
     val isPreview = LocalInspectionMode.current
+    val context = LocalContext.current
     val gameState = uiState.gameState
     val isDailyMode = uiState.isDailyChallengeMode
     val dailyPuzzleNumber = uiState.dailyPuzzle?.puzzleNumber ?: uiState.todayPuzzleNumber
@@ -291,6 +310,22 @@ fun GameScreenContent(
     var returnToDailyOverlayAfterReplay by remember { mutableStateOf(false) }
     var celebrationReadyCount by remember { mutableIntStateOf(0) }
 
+    val showShiftLiveTip = !uiState.hasSeenShiftTip &&
+        !isDailyMode &&
+        gameState.phase == GamePhase.MOVEMENT &&
+        !gameState.isGameOver &&
+        !uiState.isCpuThinking &&
+        (uiState.matchConfig.mode == GameMode.LOCAL_TWO_PLAYERS || gameState.currentPlayer == Player.X)
+
+    val isWaitingForSeriesOverlay = !isDailyMode &&
+        uiState.seriesWinner != null &&
+        !showSeriesOverlay &&
+        !isReplayingWinMove
+    val isWaitingForDailyOverlay = isDailyMode &&
+        uiState.dailyStatus == DailyChallengeStatus.SOLVED &&
+        !showDailySolvedOverlay &&
+        !isReplayingWinMove
+
     LaunchedEffect(gameState.winner, uiState.seriesWinner, isDailyMode, uiState.dailyStatus) {
         if (gameState.winner == null) {
             replayTrigger = 0
@@ -309,17 +344,17 @@ fun GameScreenContent(
         }
     }
 
-    LaunchedEffect(uiState.seriesWinner, celebrationReadyCount, isReplayingWinMove) {
+    LaunchedEffect(uiState.seriesWinner, celebrationReadyCount, isReplayingWinMove, uiState.reduceAnimations) {
         if (uiState.seriesWinner == null || isReplayingWinMove) return@LaunchedEffect
         if (isPreview) {
             showSeriesOverlay = true
             return@LaunchedEffect
         }
         if (celebrationReadyCount > 0 && !showSeriesOverlay) {
-            val waitMs = if (returnToSeriesAfterReplay) {
-                SERIES_OVERLAY_POST_REPLAY_DELAY_MS
-            } else {
-                SERIES_OVERLAY_INITIAL_DELAY_MS
+            val waitMs = when {
+                uiState.reduceAnimations -> REDUCED_OVERLAY_DELAY_MS
+                returnToSeriesAfterReplay -> SERIES_OVERLAY_POST_REPLAY_DELAY_MS
+                else -> SERIES_OVERLAY_INITIAL_DELAY_MS
             }
             delay(waitMs)
             returnToSeriesAfterReplay = false
@@ -327,7 +362,13 @@ fun GameScreenContent(
         }
     }
 
-    LaunchedEffect(isDailyMode, uiState.dailyStatus, celebrationReadyCount, isReplayingWinMove) {
+    LaunchedEffect(
+        isDailyMode,
+        uiState.dailyStatus,
+        celebrationReadyCount,
+        isReplayingWinMove,
+        uiState.reduceAnimations,
+    ) {
         if (!isDailyMode || uiState.dailyStatus != DailyChallengeStatus.SOLVED || isReplayingWinMove) {
             return@LaunchedEffect
         }
@@ -336,10 +377,10 @@ fun GameScreenContent(
             return@LaunchedEffect
         }
         if (celebrationReadyCount > 0 && !showDailySolvedOverlay) {
-            val waitMs = if (returnToDailyOverlayAfterReplay) {
-                SERIES_OVERLAY_POST_REPLAY_DELAY_MS
-            } else {
-                DAILY_OVERLAY_INITIAL_DELAY_MS
+            val waitMs = when {
+                uiState.reduceAnimations -> REDUCED_OVERLAY_DELAY_MS
+                returnToDailyOverlayAfterReplay -> SERIES_OVERLAY_POST_REPLAY_DELAY_MS
+                else -> DAILY_OVERLAY_INITIAL_DELAY_MS
             }
             delay(waitMs)
             returnToDailyOverlayAfterReplay = false
@@ -366,6 +407,7 @@ fun GameScreenContent(
     Box(modifier = modifier.fillMaxSize()) {
         AmbientMeshBackground(
             accentColor = activeAccent,
+            reduceAnimations = uiState.reduceAnimations,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -456,6 +498,8 @@ fun GameScreenContent(
                             },
                             isMovementSelectionActive = uiState.isMovementSelectionActive,
                             showOnboardingHints = uiState.showOnboardingHints,
+                            showShiftLiveTip = showShiftLiveTip,
+                            onDismissShiftTip = onDismissShiftTip,
                         )
 
                         val isCpuTurnOrThinking = (
@@ -485,6 +529,8 @@ fun GameScreenContent(
                             } else {
                                 !isCpuDefeat
                             },
+                            reduceAnimations = uiState.reduceAnimations,
+                            highlightShiftTipPieces = showShiftLiveTip,
                             replayTrigger = replayTrigger,
                             choreographyCallbacks = BoardChoreographyCallbacks(
                                 onCelebrationReady = { celebrationReadyCount++ },
@@ -524,6 +570,25 @@ fun GameScreenContent(
             }
         }
 
+        // 1-tap skip during the brief cinematic pause before Series or Daily Solved overlays
+        if (isWaitingForSeriesOverlay || isWaitingForDailyOverlay) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(isWaitingForSeriesOverlay, isWaitingForDailyOverlay) {
+                        detectTapGestures {
+                            if (isWaitingForSeriesOverlay) {
+                                returnToSeriesAfterReplay = false
+                                showSeriesOverlay = true
+                            } else if (isWaitingForDailyOverlay) {
+                                returnToDailyOverlayAfterReplay = false
+                                showDailySolvedOverlay = true
+                            }
+                        }
+                    },
+            )
+        }
+
         // Delayed series finale overlay (waits 1200 ms after winning line so board is appreciated first)
         AnimatedVisibility(
             visible = !isDailyMode && uiState.seriesWinner != null && showSeriesOverlay,
@@ -555,11 +620,23 @@ fun GameScreenContent(
             exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)),
             modifier = Modifier.fillMaxSize(),
         ) {
+            val resolvedStreak = uiState.playerStats.dailyCurrentStreak.coerceAtLeast(1)
             DailyChallengeSolvedOverlay(
                 puzzleNumber = dailyPuzzleNumber,
                 attempts = uiState.dailyAttempts,
-                dailyCurrentStreak = uiState.playerStats.dailyCurrentStreak.coerceAtLeast(1),
+                dailyCurrentStreak = resolvedStreak,
                 canReplayLastMove = uiState.lastMove != null && !isReplayingWinMove,
+                onShareResult = {
+                    if (!isPreview) {
+                        shareDailyChallengeResult(
+                            context = context,
+                            puzzleNumber = dailyPuzzleNumber,
+                            attempts = uiState.dailyAttempts,
+                            dailyCurrentStreak = resolvedStreak,
+                            finalBoard = gameState.board,
+                        )
+                    }
+                },
                 onReplayLastMove = { startSlowMoReplay(false, true) },
                 onPracticeAgain = onRetryDaily,
                 onGoHome = onNavigateHome,
@@ -569,6 +646,12 @@ fun GameScreenContent(
         if (showSettingsSheet) {
             SettingsBottomSheet(
                 isDailyChallengeMode = isDailyMode,
+                isSoundEnabled = uiState.isSoundEnabled,
+                isHapticsEnabled = uiState.isHapticsEnabled,
+                reduceAnimations = uiState.reduceAnimations,
+                onToggleSound = onToggleSound,
+                onToggleHaptics = onToggleHaptics,
+                onToggleReduceAnimations = onToggleReduceAnimations,
                 onDismiss = { showSettingsSheet = false },
                 onNavigateHome = {
                     showSettingsSheet = false
@@ -623,14 +706,20 @@ private fun TopBrandHeader(
     )
 
     val modeTag = if (isDailyChallengeMode) {
-        "Gana en 2 movimientos"
+        stringResource(R.string.daily_subtitle_goal)
     } else {
-        buildString {
-            when (matchConfig.mode) {
-                GameMode.VS_CPU -> append("CPU · ${matchConfig.cpuDifficulty.displayLabel()}")
-                GameMode.LOCAL_TWO_PLAYERS -> append("2 Jugadores")
-            }
-            append(" · ${matchConfig.series.hudLabel()}")
+        val seriesHud = stringResource(matchConfig.series.hudLabelRes())
+        when (matchConfig.mode) {
+            GameMode.VS_CPU -> stringResource(
+                R.string.game_mode_tag_vs_cpu,
+                stringResource(matchConfig.cpuDifficulty.labelRes()),
+                seriesHud,
+            )
+
+            GameMode.LOCAL_TWO_PLAYERS -> stringResource(
+                R.string.game_mode_tag_local,
+                seriesHud,
+            )
         }
     }
 
@@ -646,7 +735,7 @@ private fun TopBrandHeader(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             TopActionButton(
-                contentDesc = "Volver al inicio",
+                contentDesc = stringResource(R.string.action_back_to_home),
                 onClick = onNavigateHome,
             ) {
                 ArrowBackIcon(
@@ -659,7 +748,7 @@ private fun TopBrandHeader(
                 if (isDailyChallengeMode) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Reto Diario ",
+                            text = stringResource(R.string.daily_title_prefix),
                             style = titleStyle,
                             color = TextPrimary,
                             maxLines = 1,
@@ -718,7 +807,9 @@ private fun TopBrandHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TopActionButton(
-                contentDesc = if (isSoundEnabled) "Silenciar sonido" else "Activar sonido",
+                contentDesc = stringResource(
+                    if (isSoundEnabled) R.string.a11y_mute_sound else R.string.a11y_unmute_sound,
+                ),
                 onClick = onToggleSound,
             ) {
                 SoundIcon(
@@ -729,7 +820,7 @@ private fun TopBrandHeader(
             }
 
             TopActionButton(
-                contentDesc = "Ajustes",
+                contentDesc = stringResource(R.string.a11y_open_settings),
                 onClick = onOpenSettings,
             ) {
                 TuneSettingsIcon(
@@ -1007,7 +1098,7 @@ private fun DailyChallengeHudPill(
 
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    text = "Movimientos: $movesRemaining",
+                    text = stringResource(R.string.daily_moves_remaining, movesRemaining),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
@@ -1022,7 +1113,9 @@ private fun DailyChallengeHudPill(
                     softWrap = false,
                 )
                 Text(
-                    text = if (isCpuThinking) "CPU respondiendo…" else "Tú juegas con X",
+                    text = stringResource(
+                        if (isCpuThinking) R.string.daily_hud_cpu_replying else R.string.daily_hud_you_play_x,
+                    ),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = if (isCpuThinking) PlayerOColor else TextSecondary,
                     maxLines = 1,
@@ -1039,7 +1132,7 @@ private fun DailyChallengeHudPill(
                 .padding(horizontal = 11.dp, vertical = 5.dp),
         ) {
             Text(
-                text = "Intento $attempts",
+                text = stringResource(R.string.daily_attempt_badge, attempts),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1058,6 +1151,7 @@ private data class PhaseStatusUiKey(
     val drawReason: DrawReason?,
     val currentPlayer: Player,
     val phase: GamePhase,
+    val currentPositionRepetitions: Int,
     val isVsCpu: Boolean,
     val isDailyChallengeMode: Boolean,
     val dailyStatus: DailyChallengeStatus,
@@ -1065,6 +1159,7 @@ private data class PhaseStatusUiKey(
     val activeRemainingPieces: Int,
     val isSelectionActive: Boolean,
     val showOnboardingHints: Boolean,
+    val showShiftLiveTip: Boolean,
 )
 
 @Composable
@@ -1077,6 +1172,8 @@ private fun FloatingPhaseStatus(
     activeRemainingPieces: Int,
     isMovementSelectionActive: Boolean,
     showOnboardingHints: Boolean,
+    showShiftLiveTip: Boolean,
+    onDismissShiftTip: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val accent by animateColorAsState(
@@ -1094,6 +1191,7 @@ private fun FloatingPhaseStatus(
         drawReason = gameState.drawReason,
         currentPlayer = gameState.currentPlayer,
         phase = gameState.phase,
+        currentPositionRepetitions = gameState.currentPositionRepetitions,
         isVsCpu = matchConfig.mode == GameMode.VS_CPU,
         isDailyChallengeMode = isDailyChallengeMode,
         dailyStatus = dailyStatus,
@@ -1101,6 +1199,7 @@ private fun FloatingPhaseStatus(
         activeRemainingPieces = activeRemainingPieces,
         isSelectionActive = isMovementSelectionActive,
         showOnboardingHints = showOnboardingHints,
+        showShiftLiveTip = showShiftLiveTip,
     )
 
     Box(
@@ -1137,7 +1236,7 @@ private fun FloatingPhaseStatus(
                             showDepth = false,
                         )
                         Text(
-                            text = "¡Reto superado!",
+                            text = stringResource(R.string.daily_status_solved),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -1152,11 +1251,13 @@ private fun FloatingPhaseStatus(
 
                 state.isDailyChallengeMode && state.dailyStatus == DailyChallengeStatus.FAILED -> {
                     val pillShape = RoundedCornerShape(50)
-                    val failedText = if (state.winner == Player.O) {
-                        "La CPU encontró línea"
-                    } else {
-                        "Sin movimientos · Intenta de nuevo"
-                    }
+                    val failedText = stringResource(
+                        if (state.winner == Player.O) {
+                            R.string.daily_status_cpu_won
+                        } else {
+                            R.string.daily_status_out_of_moves
+                        },
+                    )
                     Row(
                         modifier = Modifier
                             .clip(pillShape)
@@ -1186,11 +1287,13 @@ private fun FloatingPhaseStatus(
                 }
 
                 state.isDailyChallengeMode -> {
-                    val dailyText = when {
-                        state.isCpuThinking || state.currentPlayer == Player.O -> "Turno de la CPU…"
-                        state.isSelectionActive -> "Elige cualquier casilla libre"
-                        else -> "Desliza una ficha (X) · Gana en 2 jugadas"
-                    }
+                    val dailyText = stringResource(
+                        when {
+                            state.isCpuThinking || state.currentPlayer == Player.O -> R.string.game_status_cpu_turn
+                            state.isSelectionActive -> R.string.game_status_pick_empty_compact
+                            else -> R.string.daily_status_prompt
+                        },
+                    )
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -1224,8 +1327,10 @@ private fun FloatingPhaseStatus(
                     val winAccent = state.winner.accentColor()
                     val pillShape = RoundedCornerShape(50)
                     val winnerText = when {
-                        state.isVsCpu && state.winner == Player.O -> "¡CPU gana la ronda!"
-                        else -> "¡${state.winner.name} gana la ronda!"
+                        state.isVsCpu && state.winner == Player.O ->
+                            stringResource(R.string.game_status_cpu_wins_round)
+
+                        else -> stringResource(R.string.game_status_player_wins_round, state.winner.name)
                     }
                     Row(
                         modifier = Modifier
@@ -1258,29 +1363,98 @@ private fun FloatingPhaseStatus(
                 }
 
                 state.drawReason != null -> {
-                    val subtitle = when (state.drawReason) {
-                        DrawReason.THREEFOLD_REPETITION -> "Posición repetida"
-                        DrawReason.MOVE_LIMIT -> "Límite de jugadas"
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+                    val pillShape = RoundedCornerShape(50)
+                    val drawText = stringResource(
+                        when (state.drawReason) {
+                            DrawReason.THREEFOLD_REPETITION -> R.string.game_status_draw_threefold
+                            DrawReason.MOVE_LIMIT -> R.string.game_status_draw_move_limit_explicit
+                        },
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .background(CellWellTop.copy(alpha = 0.88f))
+                            .border(1.15.dp, DrawActionAccent.copy(alpha = 0.72f), pillShape)
+                            .padding(horizontal = 15.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(DrawActionAccent),
+                        )
                         Text(
-                            text = "¡Empate!",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.2).sp,
+                            text = drawText,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
                             ),
                             color = Color.White,
                             maxLines = 1,
                             softWrap = false,
                         )
+                    }
+                }
+
+                state.showShiftLiveTip -> {
+                    val tipShape = RoundedCornerShape(18.dp)
+                    val tipAccent = state.currentPlayer.accentColor()
+                    Row(
+                        modifier = Modifier
+                            .clip(tipShape)
+                            .background(state.currentPlayer.containerColor().copy(alpha = 0.86f))
+                            .border(1.1.dp, tipAccent.copy(alpha = 0.78f), tipShape)
+                            .clickable(role = Role.Button, onClick = onDismissShiftTip)
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(tipAccent),
+                        )
                         Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary,
+                            text = stringResource(R.string.game_shift_live_tip),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                        )
+                    }
+                }
+
+                state.phase == GamePhase.MOVEMENT && state.currentPositionRepetitions == 2 -> {
+                    val pillShape = RoundedCornerShape(50)
+                    Row(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .background(PlayerOContainer.copy(alpha = 0.80f))
+                            .border(1.0.dp, PlayerOColor.copy(alpha = 0.74f), pillShape)
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.5.dp)
+                                .clip(CircleShape)
+                                .background(PlayerOColor),
+                        )
+                        Text(
+                            text = stringResource(R.string.game_status_repetition_warning),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = PlayerOColor,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -1288,17 +1462,19 @@ private fun FloatingPhaseStatus(
                 }
 
                 state.showOnboardingHints -> {
-                    val statusText = when {
-                        state.isVsCpu && state.isCpuThinking -> "Turno de la CPU…"
-                        state.phase == GamePhase.PLACEMENT -> when (state.activeRemainingPieces) {
-                            3 -> "Coloca 3 fichas"
-                            2 -> "Coloca 2 más"
-                            else -> "Coloca 1 más"
-                        }
+                    val statusText = stringResource(
+                        when {
+                            state.isVsCpu && state.isCpuThinking -> R.string.game_status_cpu_turn
+                            state.phase == GamePhase.PLACEMENT -> when (state.activeRemainingPieces) {
+                                3 -> R.string.game_status_place_3
+                                2 -> R.string.game_status_place_2
+                                else -> R.string.game_status_place_1
+                            }
 
-                        state.isSelectionActive -> "Elige cualquier casilla vacía"
-                        else -> "Toca o arrastra una ficha"
-                    }
+                            state.isSelectionActive -> R.string.game_status_pick_empty_onboarding
+                            else -> R.string.game_status_tap_or_drag_onboarding
+                        },
+                    )
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1324,17 +1500,19 @@ private fun FloatingPhaseStatus(
 
                 else -> {
                     // Minimal discreet phase pill from round 2+ so current phase is always clear without clutter
-                    val compactStatusText = when {
-                        state.isVsCpu && state.isCpuThinking -> "Turno de la CPU…"
-                        state.phase == GamePhase.PLACEMENT -> when (state.activeRemainingPieces) {
-                            3 -> "Coloca 3 fichas"
-                            2 -> "Coloca 2 más"
-                            else -> "Coloca 1 más"
-                        }
+                    val compactStatusText = stringResource(
+                        when {
+                            state.isVsCpu && state.isCpuThinking -> R.string.game_status_cpu_turn
+                            state.phase == GamePhase.PLACEMENT -> when (state.activeRemainingPieces) {
+                                3 -> R.string.game_status_place_3
+                                2 -> R.string.game_status_place_2
+                                else -> R.string.game_status_place_1
+                            }
 
-                        state.isSelectionActive -> "Elige cualquier casilla libre"
-                        else -> "Desliza a cualquier casilla libre"
-                    }
+                            state.isSelectionActive -> R.string.game_status_pick_empty_compact
+                            else -> R.string.game_status_slide_compact
+                        },
+                    )
 
                     Row(
                         modifier = Modifier
@@ -1387,7 +1565,7 @@ private fun DailyBottomActionZone(
             exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.92f, animationSpec = tween(160)),
         ) {
             ShiftActionButton(
-                text = "Reintentar",
+                text = stringResource(R.string.daily_action_retry),
                 accentColor = PlayerOColor,
                 compact = true,
                 onClick = onRetryDaily,
@@ -1408,14 +1586,23 @@ private fun DailyChallengeSolvedOverlay(
     attempts: Int,
     dailyCurrentStreak: Int,
     canReplayLastMove: Boolean,
+    onShareResult: () -> Unit,
     onReplayLastMove: () -> Unit,
     onPracticeAgain: () -> Unit,
     onGoHome: () -> Unit,
 ) {
     val cardShape = RoundedCornerShape(28.dp)
     val statsPillShape = RoundedCornerShape(18.dp)
-    val attemptsText = if (attempts == 1) "1 intento" else "$attempts intentos"
-    val streakText = if (dailyCurrentStreak == 1) "1 día" else "$dailyCurrentStreak días"
+    val attemptsText = if (attempts == 1) {
+        stringResource(R.string.daily_attempts_one)
+    } else {
+        stringResource(R.string.daily_attempts_other, attempts)
+    }
+    val streakText = if (dailyCurrentStreak == 1) {
+        stringResource(R.string.daily_streak_days_one)
+    } else {
+        stringResource(R.string.daily_streak_days_other, dailyCurrentStreak)
+    }
 
     Box(
         modifier = Modifier
@@ -1475,7 +1662,7 @@ private fun DailyChallengeSolvedOverlay(
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = "¡Reto #$puzzleNumber superado!",
+                text = stringResource(R.string.daily_solved_title, puzzleNumber),
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontSize = 21.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -1489,7 +1676,7 @@ private fun DailyChallengeSolvedOverlay(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = "Reto Diario · Victoria en 2 jugadas",
+                text = stringResource(R.string.daily_solved_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 textAlign = TextAlign.Center,
@@ -1525,7 +1712,7 @@ private fun DailyChallengeSolvedOverlay(
                         softWrap = false,
                     )
                     Text(
-                        text = "Intentos",
+                        text = stringResource(R.string.daily_attempts_label),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                         color = TextSecondary,
                         maxLines = 1,
@@ -1555,7 +1742,7 @@ private fun DailyChallengeSolvedOverlay(
                         softWrap = false,
                     )
                     Text(
-                        text = "Racha diaria",
+                        text = stringResource(R.string.daily_streak_label),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                         color = TextSecondary,
                         maxLines = 1,
@@ -1567,10 +1754,16 @@ private fun DailyChallengeSolvedOverlay(
             Spacer(modifier = Modifier.height(18.dp))
 
             ShiftActionButton(
-                text = "Volver al inicio",
+                text = stringResource(R.string.daily_action_share),
                 accentColor = PlayerXColor,
                 compact = false,
-                onClick = onGoHome,
+                onClick = onShareResult,
+                icon = { tint ->
+                    ShiftShareIcon(
+                        tint = tint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -1591,7 +1784,7 @@ private fun DailyChallengeSolvedOverlay(
                 ),
             ) {
                 Text(
-                    text = "Practicar de nuevo",
+                    text = stringResource(R.string.daily_action_practice_again),
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1601,34 +1794,130 @@ private fun DailyChallengeSolvedOverlay(
                 )
             }
 
-            if (canReplayLastMove) {
-                Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (canReplayLastMove) {
+                    TextButton(
+                        onClick = onReplayLastMove,
+                        modifier = Modifier.height(38.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ShiftPlayIcon(
+                                tint = PlayerXColor,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.game_action_watch_last_move),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = TextHudBright,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+
                 TextButton(
-                    onClick = onReplayLastMove,
+                    onClick = onGoHome,
                     modifier = Modifier.height(38.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        ShiftPlayIcon(
-                            tint = PlayerXColor,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = "Ver última jugada",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = TextHudBright,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.action_home),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ShiftShareIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokePx = 1.75.dp.toPx()
+        val nodeR = w * 0.135f
+
+        val leftNode = Offset(w * 0.24f, h * 0.50f)
+        val topRightNode = Offset(w * 0.76f, h * 0.22f)
+        val bottomRightNode = Offset(w * 0.76f, h * 0.78f)
+
+        drawLine(
+            color = tint,
+            start = leftNode,
+            end = topRightNode,
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = leftNode,
+            end = bottomRightNode,
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round,
+        )
+        drawCircle(color = tint, radius = nodeR, center = leftNode)
+        drawCircle(color = tint, radius = nodeR, center = topRightNode)
+        drawCircle(color = tint, radius = nodeR, center = bottomRightNode)
+    }
+}
+
+private fun shareDailyChallengeResult(
+    context: Context,
+    puzzleNumber: Int,
+    attempts: Int,
+    dailyCurrentStreak: Int,
+    finalBoard: List<Player?>,
+) {
+    val header = context.getString(R.string.daily_share_header, puzzleNumber)
+    val statsLine = if (attempts == 1) {
+        context.getString(R.string.daily_share_stats_one, dailyCurrentStreak)
+    } else {
+        context.getString(R.string.daily_share_stats_other, attempts, dailyCurrentStreak)
+    }
+    val emojiGrid = buildString {
+        for (row in 0 until 3) {
+            for (col in 0 until 3) {
+                val cell = finalBoard.getOrNull(row * 3 + col)
+                append(
+                    when (cell) {
+                        Player.X -> "\uD83D\uDFE9" // 🟩
+                        Player.O -> "\uD83D\uDFE8" // 🟨
+                        null -> "\u2B1B" // ⬛
+                    },
+                )
+            }
+            if (row < 2) append('\n')
+        }
+    }
+    val payload = "$header\n$statsLine\n\n$emojiGrid"
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, payload)
+    }
+    val chooser = Intent.createChooser(
+        sendIntent,
+        context.getString(R.string.daily_share_chooser_title),
+    )
+    runCatching { context.startActivity(chooser) }
 }
 
 @Composable
@@ -1661,7 +1950,7 @@ private fun BottomActionZone(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 ShiftActionButton(
-                    text = "Nueva ronda",
+                    text = stringResource(R.string.game_action_next_round),
                     accentColor = lastAccentColor,
                     compact = true,
                     minWidth = if (canReplayWinMove) 152.dp else 196.dp,
@@ -1678,7 +1967,7 @@ private fun BottomActionZone(
 
                 if (canReplayWinMove) {
                     ShiftSecondaryCapsuleButton(
-                        text = "Repetir",
+                        text = stringResource(R.string.game_action_replay),
                         accentColor = lastAccentColor,
                         enabled = !isReplayingWinMove,
                         onClick = onReplayWinMove,
@@ -1718,24 +2007,38 @@ private fun SeriesResultOverlay(
     val scorePillShape = RoundedCornerShape(18.dp)
 
     val title = when {
-        matchConfig.mode == GameMode.VS_CPU && seriesWinner == Player.X -> "¡Ganaste la serie!"
-        isCpuSeriesDefeat -> "La CPU ganó la serie"
-        else -> "¡${seriesWinner.name} gana la serie!"
+        matchConfig.mode == GameMode.VS_CPU && seriesWinner == Player.X ->
+            stringResource(R.string.series_title_you_won)
+
+        isCpuSeriesDefeat -> stringResource(R.string.series_title_cpu_won)
+        else -> stringResource(R.string.series_title_player_won, seriesWinner.name)
     }
 
+    val seriesLabel = stringResource(matchConfig.series.labelRes())
     val subtitle = when (matchConfig.mode) {
-        GameMode.VS_CPU -> "${matchConfig.series.displayLabel()} · CPU ${matchConfig.cpuDifficulty.displayLabel()}"
-        GameMode.LOCAL_TWO_PLAYERS -> "${matchConfig.series.displayLabel()} · 2 Jugadores"
+        GameMode.VS_CPU -> stringResource(
+            R.string.series_subtitle_vs_cpu,
+            seriesLabel,
+            stringResource(matchConfig.cpuDifficulty.labelRes()),
+        )
+
+        GameMode.LOCAL_TWO_PLAYERS -> stringResource(R.string.series_subtitle_local, seriesLabel)
     }
 
     val suggestedDifficulty: Pair<String, CpuDifficulty>? = if (matchConfig.mode == GameMode.VS_CPU) {
         if (seriesWinner == Player.X) {
             matchConfig.cpuDifficulty.nextHarder()?.let { next ->
-                "Subir a ${next.displayLabel()}" to next
+                stringResource(
+                    R.string.series_suggest_harder,
+                    stringResource(next.labelRes()),
+                ) to next
             }
         } else {
             matchConfig.cpuDifficulty.nextEasier()?.let { prev ->
-                "Bajar a ${prev.displayLabel()}" to prev
+                stringResource(
+                    R.string.series_suggest_easier,
+                    stringResource(prev.labelRes()),
+                ) to prev
             }
         }
     } else {
@@ -1743,12 +2046,22 @@ private fun SeriesResultOverlay(
     }
 
     val roundsCount = seriesRoundsPlayed.coerceAtLeast(scoreX + scoreO + draws)
-    val statsLine = buildString {
-        append(if (roundsCount == 1) "1 ronda" else "$roundsCount rondas")
-        if (seriesTotalMoves > 0) {
-            append(" · $seriesTotalMoves jugadas")
-        }
+    val roundsPart = if (roundsCount == 1) {
+        stringResource(R.string.series_stat_rounds_one)
+    } else {
+        stringResource(R.string.series_stat_rounds_other, roundsCount)
     }
+    val movesPart = if (seriesTotalMoves > 0) {
+        stringResource(R.string.series_stat_moves_suffix, seriesTotalMoves)
+    } else {
+        ""
+    }
+    val drawsPart = when {
+        draws == 1 -> stringResource(R.string.series_stat_draws_one_suffix)
+        draws > 1 -> stringResource(R.string.series_stat_draws_other_suffix, draws)
+        else -> ""
+    }
+    val statsSummaryLine = roundsPart + movesPart + drawsPart
 
     Box(
         modifier = Modifier
@@ -1907,12 +2220,7 @@ private fun SeriesResultOverlay(
                 }
 
                 Text(
-                    text = buildString {
-                        append(statsLine)
-                        if (draws > 0) {
-                            append(if (draws == 1) " · 1 empate" else " · $draws empates")
-                        }
-                    },
+                    text = statsSummaryLine,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 11.5.sp,
                     ),
@@ -1925,7 +2233,7 @@ private fun SeriesResultOverlay(
             Spacer(modifier = Modifier.height(18.dp))
 
             ShiftActionButton(
-                text = "Revancha",
+                text = stringResource(R.string.game_action_rematch),
                 accentColor = visualAccent,
                 compact = false,
                 onClick = onRematch,
@@ -1992,7 +2300,7 @@ private fun SeriesResultOverlay(
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
-                                text = "Ver última jugada",
+                                text = stringResource(R.string.game_action_watch_last_move),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -2009,7 +2317,7 @@ private fun SeriesResultOverlay(
                     modifier = Modifier.height(38.dp),
                 ) {
                     Text(
-                        text = "Inicio",
+                        text = stringResource(R.string.action_home),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                         ),
@@ -2027,12 +2335,19 @@ private fun SeriesResultOverlay(
 @Composable
 private fun SettingsBottomSheet(
     isDailyChallengeMode: Boolean,
+    isSoundEnabled: Boolean,
+    isHapticsEnabled: Boolean,
+    reduceAnimations: Boolean,
+    onToggleSound: () -> Unit,
+    onToggleHaptics: () -> Unit,
+    onToggleReduceAnimations: () -> Unit,
     onDismiss: () -> Unit,
     onNavigateHome: () -> Unit,
     onResetRound: () -> Unit,
     onRequestResetScores: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val togglesCardShape = RoundedCornerShape(18.dp)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2046,42 +2361,90 @@ private fun SettingsBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Ajustes",
+                text = stringResource(R.string.settings_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = TextPrimary,
                 maxLines = 1,
                 softWrap = false,
             )
 
+            // Independent sensory & comfort toggles
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(togglesCardShape)
+                    .background(CellWellTop.copy(alpha = 0.78f))
+                    .border(1.dp, SubtleOutline.copy(alpha = 0.78f), togglesCardShape)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_toggle_sound),
+                    subtitle = null,
+                    checked = isSoundEnabled,
+                    onCheckedChange = { onToggleSound() },
+                )
+                HorizontalDivider(color = SubtleOutline.copy(alpha = 0.55f))
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_toggle_haptics),
+                    subtitle = null,
+                    checked = isHapticsEnabled,
+                    onCheckedChange = { onToggleHaptics() },
+                )
+                HorizontalDivider(color = SubtleOutline.copy(alpha = 0.55f))
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_toggle_reduce_animations),
+                    subtitle = stringResource(R.string.settings_toggle_reduce_animations_subtitle),
+                    checked = reduceAnimations,
+                    onCheckedChange = { onToggleReduceAnimations() },
+                )
+            }
+
             SheetActionRow(
-                title = if (isDailyChallengeMode) "Ir al inicio" else "Cambiar modo / Ir al inicio",
-                subtitle = if (isDailyChallengeMode) {
-                    "Vuelve al menú principal de ShiftXO"
-                } else {
-                    "Elige Contra CPU, 2 Jugadores o formato de serie"
-                },
+                title = stringResource(
+                    if (isDailyChallengeMode) {
+                        R.string.settings_daily_go_home_title
+                    } else {
+                        R.string.settings_go_home_title
+                    },
+                ),
+                subtitle = stringResource(
+                    if (isDailyChallengeMode) {
+                        R.string.settings_daily_go_home_subtitle
+                    } else {
+                        R.string.settings_go_home_subtitle
+                    },
+                ),
                 onClick = onNavigateHome,
             )
 
             SheetActionRow(
-                title = if (isDailyChallengeMode) "Reintentar reto" else "Reiniciar ronda actual",
-                subtitle = if (isDailyChallengeMode) {
-                    "Vuelve el tablero a la posición inicial del reto"
-                } else {
-                    "Limpia el tablero manteniendo el marcador"
-                },
+                title = stringResource(
+                    if (isDailyChallengeMode) {
+                        R.string.settings_daily_retry_title
+                    } else {
+                        R.string.settings_reset_round_title
+                    },
+                ),
+                subtitle = stringResource(
+                    if (isDailyChallengeMode) {
+                        R.string.settings_daily_retry_subtitle
+                    } else {
+                        R.string.settings_reset_round_subtitle
+                    },
+                ),
                 onClick = onResetRound,
             )
 
             if (!isDailyChallengeMode) {
                 SheetActionRow(
-                    title = "Reiniciar marcador (0-0)",
-                    subtitle = "Vuelve las puntuaciones a cero",
+                    title = stringResource(R.string.settings_reset_scores_title),
+                    subtitle = stringResource(R.string.settings_reset_scores_subtitle),
                     onClick = onRequestResetScores,
                 )
             }
@@ -2093,6 +2456,58 @@ private fun SettingsBottomSheet(
 
             HowToPlayCard()
         }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String?,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Switch) { onCheckedChange(!checked) }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                color = TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                    color = TextSecondary,
+                )
+            }
+        }
+
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = PlayerXColor.copy(alpha = 0.80f),
+                checkedBorderColor = PlayerXColor,
+                uncheckedThumbColor = TextHudBright,
+                uncheckedTrackColor = SurfaceElevatedBottom,
+                uncheckedBorderColor = SubtleOutline,
+            ),
+        )
     }
 }
 
@@ -2141,7 +2556,7 @@ private fun HowToPlayCard() {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "Cómo jugar",
+            text = stringResource(R.string.howto_card_title),
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             color = TextPrimary,
             maxLines = 1,
@@ -2166,7 +2581,7 @@ private fun HowToPlayCard() {
                 }
             }
             Text(
-                text = "Fase 1 · Colocar: alterna turnos hasta situar tus 3 fichas en el tablero.",
+                text = stringResource(R.string.howto_card_phase1),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
@@ -2184,7 +2599,7 @@ private fun HowToPlayCard() {
                 softWrap = false,
             )
             Text(
-                text = "Fase 2 · Mover: toca o arrastra una de tus fichas a cualquier casilla vacía hasta lograr 3 en línea.",
+                text = stringResource(R.string.howto_card_phase2),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
@@ -2205,7 +2620,7 @@ private fun ResetScoresConfirmDialog(
         shape = RoundedCornerShape(22.dp),
         title = {
             Text(
-                text = "¿Reiniciar marcador?",
+                text = stringResource(R.string.dialog_reset_scores_title),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 softWrap = false,
@@ -2213,14 +2628,14 @@ private fun ResetScoresConfirmDialog(
         },
         text = {
             Text(
-                text = "El marcador volverá a 0 - 0 y comenzará una nueva ronda.",
+                text = stringResource(R.string.dialog_reset_scores_body),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(
-                    text = "Reiniciar",
+                    text = stringResource(R.string.action_reset),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     color = PlayerXColor,
                     maxLines = 1,
@@ -2231,7 +2646,7 @@ private fun ResetScoresConfirmDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(
-                    text = "Cancelar",
+                    text = stringResource(R.string.action_cancel),
                     style = MaterialTheme.typography.labelLarge,
                     color = TextSecondary,
                     maxLines = 1,

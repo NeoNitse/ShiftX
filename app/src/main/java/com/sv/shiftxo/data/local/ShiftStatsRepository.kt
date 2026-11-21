@@ -11,7 +11,10 @@ interface ShiftStatsRepository {
 
     suspend fun saveMatchConfig(mode: String, difficulty: String, series: String)
     suspend fun saveSoundEnabled(enabled: Boolean)
+    suspend fun saveHapticsEnabled(enabled: Boolean)
+    suspend fun saveReduceAnimations(enabled: Boolean)
     suspend fun markFirstRoundCompleted()
+    suspend fun markShiftTipSeen()
     suspend fun recordCpuRoundResult(difficulty: String, outcome: CpuRoundOutcome)
     suspend fun recordCpuSeriesWin()
     suspend fun recordLocalRound()
@@ -44,8 +47,20 @@ class InMemoryShiftStatsRepository(
         _preferences.update { it.copy(isSoundEnabled = enabled) }
     }
 
+    override suspend fun saveHapticsEnabled(enabled: Boolean) {
+        _preferences.update { it.copy(isHapticsEnabled = enabled) }
+    }
+
+    override suspend fun saveReduceAnimations(enabled: Boolean) {
+        _preferences.update { it.copy(reduceAnimations = enabled) }
+    }
+
     override suspend fun markFirstRoundCompleted() {
         _preferences.update { it.copy(hasCompletedFirstRound = true) }
+    }
+
+    override suspend fun markShiftTipSeen() {
+        _preferences.update { it.copy(hasSeenShiftTip = true) }
     }
 
     override suspend fun recordCpuRoundResult(difficulty: String, outcome: CpuRoundOutcome) {

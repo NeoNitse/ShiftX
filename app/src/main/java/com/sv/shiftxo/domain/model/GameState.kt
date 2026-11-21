@@ -10,6 +10,7 @@ data class GameState(
     val drawReason: DrawReason? = null,
     val shiftMovesCount: Int = 0,
     val positionHistory: Map<String, Int> = emptyMap(),
+    val currentPositionRepetitions: Int = 1,
     val gameMode: GameMode = GameMode.LOCAL_PVP,
 ) {
     init {
@@ -24,6 +25,9 @@ data class GameState(
         }
         require(shiftMovesCount >= 0) {
             "shiftMovesCount must be non-negative, got $shiftMovesCount."
+        }
+        require(currentPositionRepetitions >= 1) {
+            "currentPositionRepetitions must be at least 1, got $currentPositionRepetitions."
         }
     }
 

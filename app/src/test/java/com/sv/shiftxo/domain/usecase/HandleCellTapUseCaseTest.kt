@@ -352,6 +352,46 @@ class HandleCellTapUseCaseTest {
         assertEquals(drawState, handleCellTap(drawState, 6)) // empty cell
     }
 
+    @Test
+    fun `currentPositionRepetitions reports 2 before threefold draw and sets THREEFOLD_REPETITION on 3rd occurrence`() {
+        var state = createMovementState(currentPlayer = Player.X)
+        assertEquals(1, state.currentPositionRepetitions)
+
+        // First full cycle back to the initial board & turn -> repetition count becomes 2 (warning state)
+        state = performMove(state, 5, 7)
+        state = performMove(state, 3, 6)
+        state = performMove(state, 7, 5)
+        state = performMove(state, 6, 3)
+
+        assertEquals(2, state.currentPositionRepetitions)
+        assertFalse(state.isDraw)
+        assertNull(state.drawReason)
+
+        // Second full cycle back to the same board & turn -> count reaches 3 and triggers draw
+        state = performMove(state, 5, 7)
+        state = performMove(state, 3, 6)
+        state = performMove(state, 7, 5)
+        state = performMove(state, 6, 3)
+
+        assertEquals(3, state.currentPositionRepetitions)
+        assertTrue(state.isDraw)
+        assertEquals(DrawReason.THREEFOLD_REPETITION, state.drawReason)
+    }
+
+    @Test
+    fun `drawReason matches MOVE_LIMIT on 30th shift move while non-repeating position stays at 1`() {
+        var state = createMovementState(currentPlayer = Player.X).copy(
+            shiftMovesCount = GameState.MAX_SHIFT_MOVES - 1,
+        )
+
+        state = performMove(state, 5, 7) // 30th shift move, unique board, no winner
+
+        assertTrue(state.isDraw)
+        assertEquals(DrawReason.MOVE_LIMIT, state.drawReason)
+        assertEquals(1, state.currentPositionRepetitions)
+        assertEquals(GameState.MAX_SHIFT_MOVES, state.shiftMovesCount)
+    }
+
     private fun performMove(state: GameState, from: Int, to: Int): GameState {
         val selected = handleCellTap(state, from)
         return handleCellTap(selected, to)

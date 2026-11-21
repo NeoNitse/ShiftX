@@ -35,10 +35,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sv.shiftxo.R
 import com.sv.shiftxo.data.local.PlayerStats
 import com.sv.shiftxo.presentation.ui.theme.CardTopRim
 import com.sv.shiftxo.presentation.ui.theme.CellWellTop
@@ -114,7 +116,7 @@ fun StatsBottomSheetContent(
         // Header
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = "Estadísticas",
+                text = stringResource(R.string.stats_title),
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontWeight = FontWeight.ExtraBold,
                 ),
@@ -123,7 +125,7 @@ fun StatsBottomSheetContent(
                 softWrap = false,
             )
             Text(
-                text = "Resumen contra CPU, reto diario y local",
+                text = stringResource(R.string.stats_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 maxLines = 1,
@@ -137,21 +139,21 @@ fun StatsBottomSheetContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SummaryMetricCard(
-                label = "Racha actual",
+                label = stringResource(R.string.stats_metric_current_streak),
                 value = stats.currentCpuStreak.toString(),
                 accent = if (stats.currentCpuStreak > 0) PlayerXColor else TextHudBright,
                 container = if (stats.currentCpuStreak > 0) PlayerXContainer else null,
                 modifier = Modifier.weight(1f),
             )
             SummaryMetricCard(
-                label = "Mejor racha",
+                label = stringResource(R.string.stats_metric_best_streak),
                 value = stats.bestCpuStreak.toString(),
                 accent = PlayerOColor,
                 container = if (stats.bestCpuStreak > 0) PlayerOContainer else null,
                 modifier = Modifier.weight(1f),
             )
             SummaryMetricCard(
-                label = "% Victorias",
+                label = stringResource(R.string.stats_metric_win_rate),
                 value = if (stats.totalCpuRounds == 0) "—" else "${stats.cpuWinRatePercent}%",
                 accent = if (stats.totalCpuRounds > 0 && stats.cpuWinRatePercent >= 50) {
                     PlayerXColor
@@ -181,9 +183,10 @@ fun StatsBottomSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = buildString {
-                    append("2 Jugadores · ${stats.localRoundsPlayed} ")
-                    append(if (stats.localRoundsPlayed == 1) "ronda" else "rondas")
+                text = if (stats.localRoundsPlayed == 1) {
+                    stringResource(R.string.stats_local_rounds_one)
+                } else {
+                    stringResource(R.string.stats_local_rounds_other, stats.localRoundsPlayed)
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = TextSecondary,
@@ -196,7 +199,7 @@ fun StatsBottomSheetContent(
                 enabled = hasAnyStats,
             ) {
                 Text(
-                    text = "Reiniciar estadísticas",
+                    text = stringResource(R.string.stats_action_reset),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
@@ -275,25 +278,25 @@ private fun CpuOverviewBar(stats: PlayerStats) {
     ) {
         OverviewStatCell(
             value = stats.totalCpuWins.toString(),
-            label = "Victorias",
+            label = stringResource(R.string.stats_overview_wins),
             valueColor = PlayerXColor,
             modifier = Modifier.weight(1f),
         )
         OverviewStatCell(
             value = stats.cpuDraws.toString(),
-            label = "Empates",
+            label = stringResource(R.string.stats_overview_draws),
             valueColor = TextHudBright,
             modifier = Modifier.weight(1f),
         )
         OverviewStatCell(
             value = stats.cpuLosses.toString(),
-            label = "Derrotas",
+            label = stringResource(R.string.stats_overview_losses),
             valueColor = PlayerOColor,
             modifier = Modifier.weight(1f),
         )
         OverviewStatCell(
             value = stats.cpuSeriesWon.toString(),
-            label = "Series",
+            label = stringResource(R.string.stats_overview_series),
             valueColor = Color.White,
             modifier = Modifier.weight(1f),
         )
@@ -336,16 +339,16 @@ private fun OverviewStatCell(
 @Composable
 private fun DifficultyBreakdownSection(stats: PlayerStats) {
     val rows = listOf(
-        Triple("Fácil", stats.cpuWinsEasy, false),
-        Triple("Medio", stats.cpuWinsMedium, false),
-        Triple("Difícil", stats.cpuWinsHard, false),
-        Triple("Maestro", stats.cpuWinsMaster, true),
+        Triple(stringResource(R.string.difficulty_easy), stats.cpuWinsEasy, false),
+        Triple(stringResource(R.string.difficulty_medium), stats.cpuWinsMedium, false),
+        Triple(stringResource(R.string.difficulty_hard), stats.cpuWinsHard, false),
+        Triple(stringResource(R.string.difficulty_master), stats.cpuWinsMaster, true),
     )
     val maxWins = rows.maxOf { it.second }.coerceAtLeast(1)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Victorias por dificultad",
+            text = stringResource(R.string.stats_section_by_difficulty),
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.SemiBold,
             ),
@@ -408,7 +411,7 @@ private fun DifficultyBreakdownSection(stats: PlayerStats) {
                                 border = BorderStroke(0.9.dp, PlayerOColor.copy(alpha = 0.75f)),
                             ) {
                                 Text(
-                                    text = "★ Dominado",
+                                    text = stringResource(R.string.stats_badge_mastered),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
@@ -472,7 +475,7 @@ private fun DailyChallengeStatsSection(stats: PlayerStats) {
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Reto Diario",
+            text = stringResource(R.string.stats_section_daily),
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.SemiBold,
             ),
@@ -507,19 +510,19 @@ private fun DailyChallengeStatsSection(stats: PlayerStats) {
         ) {
             OverviewStatCell(
                 value = stats.totalDailiesCompleted.toString(),
-                label = "Resueltos",
+                label = stringResource(R.string.stats_daily_solved),
                 valueColor = if (stats.totalDailiesCompleted > 0) PlayerXColor else TextHudBright,
                 modifier = Modifier.weight(1f),
             )
             OverviewStatCell(
                 value = stats.dailyCurrentStreak.toString(),
-                label = "Racha diaria",
+                label = stringResource(R.string.stats_daily_streak),
                 valueColor = if (stats.dailyCurrentStreak > 0) PlayerOColor else TextHudBright,
                 modifier = Modifier.weight(1f),
             )
             OverviewStatCell(
                 value = stats.dailyBestStreak.toString(),
-                label = "Mejor racha",
+                label = stringResource(R.string.stats_daily_best_streak),
                 valueColor = Color.White,
                 modifier = Modifier.weight(1f),
             )
@@ -540,7 +543,7 @@ private fun ResetStatsConfirmDialog(
         shape = RoundedCornerShape(22.dp),
         title = {
             Text(
-                text = "¿Reiniciar estadísticas?",
+                text = stringResource(R.string.stats_reset_dialog_title),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 softWrap = false,
@@ -548,14 +551,14 @@ private fun ResetStatsConfirmDialog(
         },
         text = {
             Text(
-                text = "Se borrarán tus rachas, retos diarios, victorias y rondas registradas. Tus preferencias de modo y sonido se conservarán.",
+                text = stringResource(R.string.stats_reset_dialog_body),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(
-                    text = "Reiniciar",
+                    text = stringResource(R.string.action_reset),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     color = PlayerOColor,
                     maxLines = 1,
@@ -566,7 +569,7 @@ private fun ResetStatsConfirmDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(
-                    text = "Cancelar",
+                    text = stringResource(R.string.action_cancel),
                     style = MaterialTheme.typography.labelLarge,
                     color = TextSecondary,
                     maxLines = 1,

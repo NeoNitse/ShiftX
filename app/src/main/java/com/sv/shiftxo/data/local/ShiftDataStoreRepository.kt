@@ -36,7 +36,10 @@ class ShiftDataStoreRepository(context: Context) : ShiftStatsRepository {
             lastDifficulty = prefs[Keys.LAST_DIFFICULTY] ?: UserPreferences.DEFAULT_DIFFICULTY,
             lastSeries = prefs[Keys.LAST_SERIES] ?: UserPreferences.DEFAULT_SERIES,
             isSoundEnabled = prefs[Keys.IS_SOUND_ENABLED] ?: true,
+            isHapticsEnabled = prefs[Keys.IS_HAPTICS_ENABLED] ?: true,
+            reduceAnimations = prefs[Keys.REDUCE_ANIMATIONS] ?: false,
             hasCompletedFirstRound = prefs[Keys.HAS_COMPLETED_FIRST_ROUND] ?: false,
+            hasSeenShiftTip = prefs[Keys.HAS_SEEN_SHIFT_TIP] ?: false,
         )
     }
 
@@ -73,9 +76,27 @@ class ShiftDataStoreRepository(context: Context) : ShiftStatsRepository {
         }
     }
 
+    override suspend fun saveHapticsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.IS_HAPTICS_ENABLED] = enabled
+        }
+    }
+
+    override suspend fun saveReduceAnimations(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.REDUCE_ANIMATIONS] = enabled
+        }
+    }
+
     override suspend fun markFirstRoundCompleted() {
         dataStore.edit { prefs ->
             prefs[Keys.HAS_COMPLETED_FIRST_ROUND] = true
+        }
+    }
+
+    override suspend fun markShiftTipSeen() {
+        dataStore.edit { prefs ->
+            prefs[Keys.HAS_SEEN_SHIFT_TIP] = true
         }
     }
 
@@ -165,7 +186,10 @@ class ShiftDataStoreRepository(context: Context) : ShiftStatsRepository {
         val LAST_DIFFICULTY = stringPreferencesKey("last_difficulty")
         val LAST_SERIES = stringPreferencesKey("last_series")
         val IS_SOUND_ENABLED = booleanPreferencesKey("is_sound_enabled")
+        val IS_HAPTICS_ENABLED = booleanPreferencesKey("is_haptics_enabled")
+        val REDUCE_ANIMATIONS = booleanPreferencesKey("reduce_animations")
         val HAS_COMPLETED_FIRST_ROUND = booleanPreferencesKey("has_completed_first_round")
+        val HAS_SEEN_SHIFT_TIP = booleanPreferencesKey("has_seen_shift_tip")
 
         val CPU_WINS_EASY = intPreferencesKey("cpu_wins_easy")
         val CPU_WINS_MEDIUM = intPreferencesKey("cpu_wins_medium")

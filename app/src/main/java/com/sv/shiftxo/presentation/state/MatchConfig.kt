@@ -1,5 +1,7 @@
 package com.sv.shiftxo.presentation.state
 
+import androidx.annotation.StringRes
+import com.sv.shiftxo.R
 import com.sv.shiftxo.domain.model.CpuDifficulty
 import com.sv.shiftxo.domain.model.GameMode as DomainGameMode
 
@@ -25,11 +27,12 @@ data class MatchConfig(
     val series: MatchSeries = MatchSeries.BEST_OF_3,
 )
 
-fun CpuDifficulty.displayLabel(): String = when (this) {
-    CpuDifficulty.EASY -> "Fácil"
-    CpuDifficulty.MEDIUM -> "Medio"
-    CpuDifficulty.HARD -> "Difícil"
-    CpuDifficulty.MASTER -> "Maestro"
+@StringRes
+fun CpuDifficulty.labelRes(): Int = when (this) {
+    CpuDifficulty.EASY -> R.string.difficulty_easy
+    CpuDifficulty.MEDIUM -> R.string.difficulty_medium
+    CpuDifficulty.HARD -> R.string.difficulty_hard
+    CpuDifficulty.MASTER -> R.string.difficulty_master
 }
 
 fun CpuDifficulty.nextHarder(): CpuDifficulty? = when (this) {
@@ -46,14 +49,16 @@ fun CpuDifficulty.nextEasier(): CpuDifficulty? = when (this) {
     CpuDifficulty.MASTER -> CpuDifficulty.HARD
 }
 
-fun MatchSeries.displayLabel(): String = when (this) {
-    MatchSeries.FREE -> "Libre"
-    MatchSeries.BEST_OF_3 -> "Mejor de 3"
-    MatchSeries.BEST_OF_5 -> "Mejor de 5"
+@StringRes
+fun MatchSeries.labelRes(): Int = when (this) {
+    MatchSeries.FREE -> R.string.series_free
+    MatchSeries.BEST_OF_3 -> R.string.series_best_of_3
+    MatchSeries.BEST_OF_5 -> R.string.series_best_of_5
 }
 
-fun MatchSeries.hudLabel(): String = when (this) {
-    MatchSeries.FREE -> "Libre"
-    MatchSeries.BEST_OF_3 -> "Primero a 2"
-    MatchSeries.BEST_OF_5 -> "Primero a 3"
+@StringRes
+fun MatchSeries.hudLabelRes(): Int = when (this) {
+    MatchSeries.FREE -> R.string.series_hud_free
+    MatchSeries.BEST_OF_3 -> R.string.series_hud_first_to_2
+    MatchSeries.BEST_OF_5 -> R.string.series_hud_first_to_3
 }

@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App & Common -->
+    <string name="app_name">ShiftXO</string>
+    <string name="label_cpu">CPU</string>
+    <string name="action_play">Jugar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_reset">Reiniciar</string>
+    <string name="action_got_it">Entendido</string>
+    <string name="action_home">Inicio</string>
+    <string name="action_back_to_home">Volver al inicio</string>
+
+    <!-- Difficulty & Match Formats -->
+    <string name="difficulty_easy">Fácil</string>
+    <string name="difficulty_medium">Medio</string>
+    <string name="difficulty_hard">Difícil</string>
+    <string name="difficulty_master">Maestro</string>
+
+    <string name="series_free">Libre</string>
+    <string name="series_best_of_3">Mejor de 3</string>
+    <string name="series_best_of_5">Mejor de 5</string>
+
+    <string name="series_hud_free">Libre</string>
+    <string name="series_hud_first_to_2">Primero a 2</string>
+    <string name="series_hud_first_to_3">Primero a 3</string>
+
+    <!-- Home -->
+    <string name="home_tagline">3 fichas · Coloca y desliza</string>
+    <string name="home_cpu_streak_pill">Racha vs CPU: %1$d</string>
+    <string name="home_mode_vs_cpu_title">Contra CPU</string>
+    <string name="home_mode_vs_cpu_subtitle">Tú (X) vs IA (O)</string>
+    <string name="home_mode_local_title">2 Jugadores</string>
+    <string name="home_mode_local_subtitle">Mismo dispositivo</string>
+    <string name="home_label_difficulty">Dificultad</string>
+    <string name="home_label_format">Formato</string>
+    <string name="home_how_to_play_button">Cómo jugar</string>
+    <string name="a11y_open_stats">Estadísticas</string>
+
+    <!-- Daily Challenge -->
+    <string name="daily_title_prefix">Reto Diario </string>
+    <string name="daily_title_numbered">Reto Diario #%1$d</string>
+    <string name="daily_subtitle_goal">Gana en 2 movimientos</string>
+    <string name="daily_card_subtitle">Gana en 2 jugadas</string>
+    <string name="daily_card_subtitle_with_streak">Gana en 2 jugadas · Racha: %1$dd</string>
+    <string name="daily_badge_done">Completado ✓</string>
+    <string name="daily_moves_remaining">Movimientos: %1$d</string>
+    <string name="daily_hud_cpu_replying">CPU respondiendo…</string>
+    <string name="daily_hud_you_play_x">Tú juegas con X</string>
+    <string name="daily_attempt_badge">Intento %1$d</string>
+    <string name="daily_status_solved">¡Reto superado!</string>
+    <string name="daily_status_cpu_won">La CPU encontró línea</string>
+    <string name="daily_status_out_of_moves">Sin movimientos · Intenta de nuevo</string>
+    <string name="daily_status_prompt">Desliza una ficha (X) · Gana en 2 jugadas</string>
+    <string name="daily_action_retry">Reintentar</string>
+    <string name="daily_solved_title">¡Reto #%1$d superado!</string>
+    <string name="daily_solved_subtitle">Reto Diario · Victoria en 2 jugadas</string>
+    <string name="daily_attempts_one">1 intento</string>
+    <string name="daily_attempts_other">%1$d intentos</string>
+    <string name="daily_attempts_label">Intentos</string>
+    <string name="daily_streak_days_one">1 día</string>
+    <string name="daily_streak_days_other">%1$d días</string>
+    <string name="daily_streak_label">Racha diaria</string>
+    <string name="daily_action_share">Compartir</string>
+    <string name="daily_action_practice_again">Practicar de nuevo</string>
+    <string name="daily_share_chooser_title">Compartir Reto Diario</string>
+    <string name="daily_share_header">ShiftXO · Reto Diario #%1$d</string>
+    <string name="daily_share_stats_one">Resuelto en 1 intento · Racha: %1$dd</string>
+    <string name="daily_share_stats_other">Resuelto en %1$d intentos · Racha: %2$dd</string>
+    <string name="a11y_daily_card_completed">Reto Diario %1$d completado</string>
+    <string name="a11y_daily_card_play">Jugar Reto Diario %1$d</string>
+
+    <!-- Game & HUD -->
+    <string name="game_mode_tag_vs_cpu">CPU · %1$s · %2$s</string>
+    <string name="game_mode_tag_local">2 Jugadores · %1$s</string>
+    <string name="game_status_cpu_wins_round">¡CPU gana la ronda!</string>
+    <string name="game_status_player_wins_round">¡%1$s gana la ronda!</string>
+    <string name="game_status_draw_threefold">Empate · Triple repetición</string>
+    <string name="game_status_draw_move_limit_explicit">Empate · Límite de 30 jugadas</string>
+    <string name="game_status_repetition_warning">2.ª repetición · 1 más y es empate</string>
+    <string name="game_shift_live_tip">Toca o arrastra cualquiera de tus fichas a cualquier casilla vacía</string>
+    <string name="game_status_cpu_turn">Turno de la CPU…</string>
+    <string name="game_status_place_3">Coloca 3 fichas</string>
+    <string name="game_status_place_2">Coloca 2 más</string>
+    <string name="game_status_place_1">Coloca 1 más</string>
+    <string name="game_status_pick_empty_onboarding">Elige cualquier casilla vacía</string>
+    <string name="game_status_tap_or_drag_onboarding">Toca o arrastra una ficha</string>
+    <string name="game_status_pick_empty_compact">Elige cualquier casilla libre</string>
+    <string name="game_status_slide_compact">Desliza a cualquier casilla libre</string>
+    <string name="game_action_next_round">Nueva ronda</string>
+    <string name="game_action_replay">Repetir</string>
+    <string name="game_action_watch_last_move">Ver última jugada</string>
+    <string name="game_action_rematch">Revancha</string>
+
+    <!-- Series Finale -->
+    <string name="series_title_you_won">¡Ganaste la serie!</string>
+    <string name="series_title_cpu_won">La CPU ganó la serie</string>
+    <string name="series_title_player_won">¡%1$s gana la serie!</string>
+    <string name="series_subtitle_vs_cpu">%1$s · CPU %2$s</string>
+    <string name="series_subtitle_local">%1$s · 2 Jugadores</string>
+    <string name="series_suggest_harder">Subir a %1$s</string>
+    <string name="series_suggest_easier">Bajar a %1$s</string>
+    <string name="series_stat_rounds_one">1 ronda</string>
+    <string name="series_stat_rounds_other">%1$d rondas</string>
+    <string name="series_stat_moves_suffix"> · %1$d jugadas</string>
+    <string name="series_stat_draws_one_suffix"> · 1 empate</string>
+    <string name="series_stat_draws_other_suffix"> · %1$d empates</string>
+
+    <!-- Stats -->
+    <string name="stats_title">Estadísticas</string>
+    <string name="stats_subtitle">Resumen contra CPU, reto diario y local</string>
+    <string name="stats_metric_current_streak">Racha actual</string>
+    <string name="stats_metric_best_streak">Mejor racha</string>
+    <string name="stats_metric_win_rate">% Victorias</string>
+    <string name="stats_overview_wins">Victorias</string>
+    <string name="stats_overview_draws">Empates</string>
+    <string name="stats_overview_losses">Derrotas</string>
+    <string name="stats_overview_series">Series</string>
+    <string name="stats_section_by_difficulty">Victorias por dificultad</string>
+    <string name="stats_badge_mastered">★ Dominado</string>
+    <string name="stats_section_daily">Reto Diario</string>
+    <string name="stats_daily_solved">Resueltos</string>
+    <string name="stats_daily_streak">Racha diaria</string>
+    <string name="stats_daily_best_streak">Mejor racha</string>
+    <string name="stats_local_rounds_one">2 Jugadores · 1 ronda</string>
+    <string name="stats_local_rounds_other">2 Jugadores · %1$d rondas</string>
+    <string name="stats_action_reset">Reiniciar estadísticas</string>
+    <string name="stats_reset_dialog_title">¿Reiniciar estadísticas?</string>
+    <string name="stats_reset_dialog_body">Se borrarán tus rachas, retos diarios, victorias y rondas registradas. Tus preferencias de modo y sonido se conservarán.</string>
+
+    <!-- How to Play -->
+    <string name="howto_dialog_title">Cómo jugar a ShiftXO</string>
+    <string name="howto_step1_bold">1. Coloca tus 3 fichas: </string>
+    <string name="howto_step1_body">alterna turnos hasta poner tus 3 piezas en el tablero.</string>
+    <string name="howto_step2_bold">2. Fase Shift: </string>
+    <string name="howto_step2_body_prefix">toca o arrastra una de tus fichas; </string>
+    <string name="howto_step2_body_highlight">puedes deslizar tu ficha a cualquier casilla vacía (no solo las adyacentes)</string>
+    <string name="howto_step2_body_suffix">.</string>
+    <string name="howto_step3_bold">3. Gana con 3 en línea: </string>
+    <string name="howto_step3_body">horizontal, vertical o diagonal antes que tu rival.</string>
+    <string name="howto_card_title">Cómo jugar</string>
+    <string name="howto_card_phase1">Fase 1 · Colocar: alterna turnos hasta situar tus 3 fichas en el tablero.</string>
+    <string name="howto_card_phase2">Fase 2 · Mover: toca o arrastra una de tus fichas a cualquier casilla vacía hasta lograr 3 en línea.</string>
+
+    <!-- Settings & Dialogs -->
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_toggle_sound">Sonido</string>
+    <string name="settings_toggle_haptics">Vibración</string>
+    <string name="settings_toggle_reduce_animations">Reducir animaciones</string>
+    <string name="settings_toggle_reduce_animations_subtitle">Efectos más suaves y transiciones rápidas</string>
+    <string name="settings_go_home_title">Cambiar modo / Ir al inicio</string>
+    <string name="settings_go_home_subtitle">Elige Contra CPU, 2 Jugadores o formato de serie</string>
+    <string name="settings_daily_go_home_title">Ir al inicio</string>
+    <string name="settings_daily_go_home_subtitle">Vuelve al menú principal de ShiftXO</string>
+    <string name="settings_reset_round_title">Reiniciar ronda actual</string>
+    <string name="settings_reset_round_subtitle">Limpia el tablero manteniendo el marcador</string>
+    <string name="settings_daily_retry_title">Reintentar reto</string>
+    <string name="settings_daily_retry_subtitle">Vuelve el tablero a la posición inicial del reto</string>
+    <string name="settings_reset_scores_title">Reiniciar marcador (0-0)</string>
+    <string name="settings_reset_scores_subtitle">Vuelve las puntuaciones a cero</string>
+    <string name="dialog_reset_scores_title">¿Reiniciar marcador?</string>
+    <string name="dialog_reset_scores_body">El marcador volverá a 0 - 0 y comenzará una nueva ronda.</string>
+
+    <!-- Accessibility -->
+    <string name="a11y_mute_sound">Silenciar sonido</string>
+    <string name="a11y_unmute_sound">Activar sonido</string>
+    <string name="a11y_open_settings">Ajustes</string>
+    <string name="a11y_draws_one">1 empate</string>
+    <string name="a11y_draws_other">%1$d empates</string>
+    <string name="a11y_player_label">Jugador %1$s</string>
+    <string name="a11y_score_points">%1$d puntos</string>
+    <string name="a11y_score_points_of_target">%1$d de %2$d puntos</string>
+    <string name="a11y_pieces_left_to_place">%1$d fichas por colocar</string>
+    <string name="a11y_movement_phase">fase de movimiento</string>
+    <string name="a11y_active_turn">activo</string>
+    <string name="a11y_board_cell_prefix">Casilla %1$d, </string>
+    <string name="a11y_board_cell_piece">ficha %1$s</string>
+    <string name="a11y_board_cell_available">disponible para mover</string>
+    <string name="a11y_board_cell_empty">vacía</string>
+    <string name="a11y_board_cell_selected">, seleccionada</string>
+    <string name="a11y_board_cell_winning">, línea ganadora</string>
+</resources>

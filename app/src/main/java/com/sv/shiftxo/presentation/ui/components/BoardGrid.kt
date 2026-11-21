@@ -63,12 +63,14 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.sv.shiftxo.R
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
@@ -126,6 +128,8 @@ fun BoardGrid(
     isInputEnabled: Boolean = true,
     showValidMoveHints: Boolean = true,
     showVictoryParticles: Boolean = true,
+    reduceAnimations: Boolean = false,
+    highlightShiftTipPieces: Boolean = false,
     replayTrigger: Int = 0,
     choreographyCallbacks: BoardChoreographyCallbacks = BoardChoreographyCallbacks(),
 ) {
@@ -196,7 +200,9 @@ fun BoardGrid(
         val winningMove = lastMove
         val isMovedWin = winningMove?.fromIndex != null
 
-        if (isMovedWin) {
+        if (reduceAnimations) {
+            delay(100L)
+        } else if (isMovedWin) {
             cometIntensity = 1.0f
             cometProgress.snapTo(0f)
             launch {
@@ -684,6 +690,7 @@ fun BoardGrid(
                     rippleOrigin = rippleOrigin,
                     rippleProgressProvider = { rippleProgress.value },
                     rippleColor = rippleColor,
+                    reduceAnimations = reduceAnimations,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -820,8 +827,29 @@ fun BoardGrid(
                             readyHeartbeatProvider = {
                                 if (isMovableCandidate) readyHeartbeatState?.value ?: 0f else 0f
                             },
+                            reduceAnimations = reduceAnimations,
                         )
                     }
+                }
+
+                // LAYER 2.5: Live Shift Tip pulsing halos around current player's movable pieces
+                if (highlightShiftTipPieces && !isDraggingActive && gameState.selectedCellIndex == null) {
+                    val tipPieceCenters = remember(pieces, gameState.currentPlayer, fullSpanPx) {
+                        pieces
+                            .filter { it.player == gameState.currentPlayer }
+                            .map { cellCenterPx(it.cellIndex) }
+                    }
+                    ShiftTipPieceHalosOverlay(
+                        centers = tipPieceCenters,
+                        accentColor = gameState.currentPlayer.accentColor(),
+                        cellSizePx = cellSizePx,
+                        pulseProvider = {
+                            if (reduceAnimations) 0.55f else (readyHeartbeatState?.value ?: 0.5f)
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(4f),
+                    )
                 }
 
                 // LAYER 3: Dual-stroke pulsing luminous winning beam + dedicated 120 FPS victory particles
@@ -842,7 +870,7 @@ fun BoardGrid(
                             .fillMaxSize()
                             .zIndex(10f),
                     )
-                    if (showVictoryParticles) {
+                    if (showVictoryParticles && !reduceAnimations) {
                         VictoryParticlesOverlay(
                             winner = winner,
                             winningCenters = winningCenters,
@@ -1133,16 +1161,15 @@ private fun RecessedBoardWell(
     val activeAccent = currentPlayer.accentColor()
     val winnerAccent = winner?.accentColor() ?: activeAccent
 
-    val wellDescription = buildString {
-        append("Casilla ${index + 1}, ")
-        when {
-            occupant != null -> append("ficha ${occupant.name}")
-            isAvailableTarget -> append("disponible para mover")
-            else -> append("vacía")
-        }
-        if (isSelected) append(", seleccionada")
-        if (isWinningCell) append(", línea ganadora")
+    val cellPrefix = stringResource(R.string.a11y_board_cell_prefix, index + 1)
+    val cellStateDesc = when {
+        occupant != null -> stringResource(R.string.a11y_board_cell_piece, occupant.name)
+        isAvailableTarget -> stringResource(R.string.a11y_board_cell_available)
+        else -> stringResource(R.string.a11y_board_cell_empty)
     }
+    val selectedSuffix = if (isSelected) stringResource(R.string.a11y_board_cell_selected) else ""
+    val winningSuffix = if (isWinningCell) stringResource(R.string.a11y_board_cell_winning) else ""
+    val wellDescription = cellPrefix + cellStateDesc + selectedSuffix + winningSuffix
 
     val selectedTintAlphaState = animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
@@ -1317,6 +1344,39 @@ private fun RecessedBoardWell(
 }
 
 @Composable
+private fun ShiftTipPieceHalosOverlay(
+    centers: List<Offset>,
+    accentColor: Color,
+    cellSizePx: Float,
+    pulseProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val pulse = pulseProvider().coerceIn(0f, 1f)
+        val baseRadius = cellSizePx * 0.34f
+        val ringRadius = baseRadius + cellSizePx * 0.06f * pulse
+        val ringAlpha = 0.28f + 0.42f * pulse
+        val strokePx = 2.0.dp.toPx()
+
+        for (i in centers.indices) {
+            val center = centers[i]
+            drawCircle(
+                color = accentColor.copy(alpha = ringAlpha * 0.22f),
+                radius = ringRadius + 4.dp.toPx(),
+                center = center,
+                style = Stroke(width = strokePx * 2.2f),
+            )
+            drawCircle(
+                color = accentColor.copy(alpha = ringAlpha),
+                radius = ringRadius,
+                center = center,
+                style = Stroke(width = strokePx),
+            )
+        }
+    }
+}
+
+@Composable
 private fun AnimatedBoardPiece(
     piece: UiPiece,
     targetOffset: Offset,
@@ -1337,6 +1397,7 @@ private fun AnimatedBoardPiece(
     peekReleaseDelta: () -> Offset,
     consumeReleaseDelta: () -> Offset,
     readyHeartbeatProvider: () -> Float,
+    reduceAnimations: Boolean,
 ) {
     val isPreview = LocalInspectionMode.current
     val density = LocalDensity.current
@@ -1344,7 +1405,7 @@ private fun AnimatedBoardPiece(
     // Spring-driven board position (supports 2-tap slide, expressive winning glide, drag settle & snap-back)
     val pieceOffset = remember(piece.id) { Animatable(targetOffset, Offset.VectorConverter) }
 
-    LaunchedEffect(isDragged, targetOffset) {
+    LaunchedEffect(isDragged, targetOffset, reduceAnimations) {
         if (isDragged) return@LaunchedEffect
 
         val releaseDelta = consumeReleaseDelta()
@@ -1352,10 +1413,12 @@ private fun AnimatedBoardPiece(
             pieceOffset.snapTo(pieceOffset.value + releaseDelta)
         }
         if (pieceOffset.value != targetOffset) {
-            val spec: AnimationSpec<Offset> = if (isExpressiveWinningGlide && releaseDelta == Offset.Zero) {
-                tween<Offset>(durationMillis = WIN_GLIDE_DURATION_MS, easing = FastOutSlowInEasing)
-            } else {
-                spring<Offset>(
+            val spec: AnimationSpec<Offset> = when {
+                reduceAnimations -> tween<Offset>(durationMillis = 150, easing = FastOutSlowInEasing)
+                isExpressiveWinningGlide && releaseDelta == Offset.Zero ->
+                    tween<Offset>(durationMillis = WIN_GLIDE_DURATION_MS, easing = FastOutSlowInEasing)
+
+                else -> spring<Offset>(
                     dampingRatio = 0.72f,
                     stiffness = Spring.StiffnessMediumLow,
                 )
@@ -1368,7 +1431,7 @@ private fun AnimatedBoardPiece(
     }
 
     // Elastic pop-in entrance when placed on the board
-    val entryScale = remember(piece.id) { Animatable(if (isPreview) 1f else 0.30f) }
+    val entryScale = remember(piece.id) { Animatable(if (isPreview || reduceAnimations) 1f else 0.30f) }
     val entryAlpha = remember(piece.id) { Animatable(if (isPreview) 1f else 0f) }
 
     LaunchedEffect(piece.id) {
@@ -1376,16 +1439,18 @@ private fun AnimatedBoardPiece(
             launch {
                 entryAlpha.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 130),
+                    animationSpec = tween(durationMillis = if (reduceAnimations) 90 else 130),
                 )
             }
-            entryScale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.54f,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            )
+            if (!reduceAnimations) {
+                entryScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.54f,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )
+            }
         }
     }
 

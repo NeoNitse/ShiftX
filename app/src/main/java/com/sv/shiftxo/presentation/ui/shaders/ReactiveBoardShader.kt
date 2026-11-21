@@ -108,8 +108,9 @@ fun ReactiveBoardSurface(
     rippleProgressProvider: () -> Float,
     rippleColor: Color,
     modifier: Modifier = Modifier,
+    reduceAnimations: Boolean = false,
 ) {
-    if (isAgslSupported() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    if (isAgslSupported(reduceAnimations) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         AgslReactiveBoardSurface(
             lightPosProvider = lightPosProvider,
             lightIntensityProvider = lightIntensityProvider,
@@ -127,6 +128,7 @@ fun ReactiveBoardSurface(
             rippleOrigin = rippleOrigin,
             rippleProgressProvider = rippleProgressProvider,
             rippleColor = rippleColor,
+            showRipple = !reduceAnimations,
             modifier = modifier,
         )
     }
@@ -186,13 +188,14 @@ private fun FallbackReactiveBoardSurface(
     rippleOrigin: Offset,
     rippleProgressProvider: () -> Float,
     rippleColor: Color,
+    showRipple: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier.fillMaxSize()) {
         val minDim = size.minDimension.coerceAtLeast(1f)
         val lightPos = lightPosProvider()
         val lightIntensity = lightIntensityProvider()
-        val rippleProgress = rippleProgressProvider()
+        val rippleProgress = if (showRipple) rippleProgressProvider() else 0f
 
         drawRect(
             brush = Brush.verticalGradient(
@@ -226,7 +229,7 @@ private fun FallbackReactiveBoardSurface(
             )
         }
 
-        if (rippleProgress in 0.005f..0.995f) {
+        if (showRipple && rippleProgress in 0.005f..0.995f) {
             val fade = (1f - rippleProgress) * (1f - rippleProgress)
             val radius = minDim * 0.90f * rippleProgress
             drawCircle(

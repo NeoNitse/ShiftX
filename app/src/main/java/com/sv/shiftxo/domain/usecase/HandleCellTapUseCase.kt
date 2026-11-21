@@ -59,6 +59,7 @@ class HandleCellTapUseCase(
             phase = nextPhase,
             selectedCellIndex = null,
             positionHistory = initialHistory,
+            currentPositionRepetitions = 1,
         )
     }
 
@@ -127,6 +128,7 @@ class HandleCellTapUseCase(
             drawReason = drawReason,
             shiftMovesCount = nextShiftMovesCount,
             positionHistory = updatedHistory.toMap(),
+            currentPositionRepetitions = occurrences,
         )
     }
 
