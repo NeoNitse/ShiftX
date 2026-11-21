@@ -10,9 +10,17 @@ data class UiPiece(
     val cellIndex: Int,
 )
 
+data class LandingPulse(
+    val cellIndex: Int,
+    val player: Player,
+    val isMove: Boolean,
+    val sequence: Int,
+)
+
 data class GameUiState(
     val gameState: GameState = GameState(),
     val pieces: List<UiPiece> = emptyList(),
+    val lastLanding: LandingPulse? = null,
     val scoreX: Int = 0,
     val scoreO: Int = 0,
 ) {

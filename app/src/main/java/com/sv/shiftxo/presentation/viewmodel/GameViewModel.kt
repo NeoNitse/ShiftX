@@ -6,6 +6,7 @@ import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.domain.usecase.CheckWinnerUseCase
 import com.sv.shiftxo.domain.usecase.HandleCellTapUseCase
 import com.sv.shiftxo.presentation.state.GameUiState
+import com.sv.shiftxo.presentation.state.LandingPulse
 import com.sv.shiftxo.presentation.state.UiPiece
 import com.sv.shiftxo.presentation.state.toUiPieces
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,7 @@ class GameViewModel(
     )
 
     private var roundCounter: Int = 0
+    private var landingCounter: Int = 0
 
     private val _uiState = MutableStateFlow(GameUiState())
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
@@ -38,7 +40,7 @@ class GameViewModel(
             val updatedGameState = handleCellTapUseCase(previousState, index)
             if (updatedGameState == previousState) return@update current
 
-            val updatedPieces = syncPieces(
+            val syncResult = syncPieces(
                 currentPieces = current.pieces,
                 previousBoard = previousState.board,
                 updatedBoard = updatedGameState.board,
@@ -54,7 +56,8 @@ class GameViewModel(
 
             current.copy(
                 gameState = updatedGameState,
-                pieces = updatedPieces,
+                pieces = syncResult.pieces,
+                lastLanding = syncResult.landingPulse ?: current.lastLanding,
                 scoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX,
                 scoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO,
             )
@@ -67,6 +70,7 @@ class GameViewModel(
             current.copy(
                 gameState = GameState(gameMode = current.gameState.gameMode),
                 pieces = emptyList(),
+                lastLanding = null,
             )
         }
     }
@@ -77,19 +81,27 @@ class GameViewModel(
             GameUiState(
                 gameState = GameState(gameMode = current.gameState.gameMode),
                 pieces = emptyList(),
+                lastLanding = null,
                 scoreX = 0,
                 scoreO = 0,
             )
         }
     }
 
+    private data class PieceSyncResult(
+        val pieces: List<UiPiece>,
+        val landingPulse: LandingPulse?,
+    )
+
     private fun syncPieces(
         currentPieces: List<UiPiece>,
         previousBoard: List<Player?>,
         updatedBoard: List<Player?>,
         roundId: Int,
-    ): List<UiPiece> {
-        if (previousBoard == updatedBoard) return currentPieces
+    ): PieceSyncResult {
+        if (previousBoard == updatedBoard) {
+            return PieceSyncResult(pieces = currentPieces, landingPulse = null)
+        }
 
         val removedIndices = mutableListOf<Int>()
         val addedIndices = mutableListOf<Int>()
@@ -118,7 +130,17 @@ class GameViewModel(
                         piece
                     }
                 }
-                if (moved) return updated
+                if (moved) {
+                    return PieceSyncResult(
+                        pieces = updated,
+                        landingPulse = LandingPulse(
+                            cellIndex = toIndex,
+                            player = movedPlayer,
+                            isMove = true,
+                            sequence = ++landingCounter,
+                        ),
+                    )
+                }
             }
         }
 
@@ -133,11 +155,22 @@ class GameViewModel(
                     player = addedPlayer,
                     cellIndex = toIndex,
                 )
-                return currentPieces + newPiece
+                return PieceSyncResult(
+                    pieces = currentPieces + newPiece,
+                    landingPulse = LandingPulse(
+                        cellIndex = toIndex,
+                        player = addedPlayer,
+                        isMove = false,
+                        sequence = ++landingCounter,
+                    ),
+                )
             }
         }
 
         // Fallback synchronization if state ever diverged unexpectedly
-        return GameState(board = updatedBoard).toUiPieces(roundId = roundId)
+        return PieceSyncResult(
+            pieces = GameState(board = updatedBoard).toUiPieces(roundId = roundId),
+            landingPulse = null,
+        )
     }
 }

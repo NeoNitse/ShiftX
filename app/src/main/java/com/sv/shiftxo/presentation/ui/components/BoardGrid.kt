@@ -14,7 +14,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -63,12 +62,11 @@ import androidx.compose.ui.zIndex
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
+import com.sv.shiftxo.presentation.state.LandingPulse
 import com.sv.shiftxo.presentation.state.UiPiece
+import com.sv.shiftxo.presentation.ui.shaders.ReactiveBoardSurface
 import com.sv.shiftxo.presentation.ui.theme.BoardRimHighlight
 import com.sv.shiftxo.presentation.ui.theme.BoardRimShadow
-import com.sv.shiftxo.presentation.ui.theme.BoardSurface
-import com.sv.shiftxo.presentation.ui.theme.BoardSurfaceBottom
-import com.sv.shiftxo.presentation.ui.theme.BoardSurfaceTop
 import com.sv.shiftxo.presentation.ui.theme.CellBottomLipHighlight
 import com.sv.shiftxo.presentation.ui.theme.CellWellBottom
 import com.sv.shiftxo.presentation.ui.theme.CellWellTop
@@ -83,32 +81,29 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val BoardCornerRadius = 30.dp
-private val BoardInnerPadding = 14.dp
-private val CellGap = 12.dp
-private val CellCornerRadius = 18.dp
+private val BoardCornerRadius = 26.dp
+private val BoardInnerPadding = 10.dp
+private val CellGap = 9.dp
+private val CellCornerRadius = 16.dp
+private const val RIPPLE_DURATION_MS = 450
 
 @Composable
 fun BoardGrid(
     gameState: GameState,
     pieces: List<UiPiece>,
+    lastLanding: LandingPulse?,
     onCellTap: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
+    val isPreview = LocalInspectionMode.current
     val boardShape = RoundedCornerShape(BoardCornerRadius)
 
     val winnerRimTint by animateColorAsState(
-        targetValue = gameState.winner?.accentColor()?.copy(alpha = 0.62f) ?: BoardRimHighlight,
+        targetValue = gameState.winner?.accentColor()?.copy(alpha = 0.68f) ?: BoardRimHighlight,
         animationSpec = tween(durationMillis = 320),
         label = "boardRimTint",
     )
-
-    val boardFrameBrush = remember {
-        Brush.verticalGradient(
-            colors = listOf(BoardSurfaceTop, BoardSurface, BoardSurfaceBottom),
-        )
-    }
 
     val boardBorderBrush = Brush.verticalGradient(
         colors = listOf(winnerRimTint, BoardRimShadow),
@@ -129,29 +124,29 @@ fun BoardGrid(
             .fillMaxWidth()
             .aspectRatio(1f)
             .shadow(
-                elevation = 18.dp,
+                elevation = 20.dp,
                 shape = boardShape,
                 ambientColor = Color.Black,
                 spotColor = Color.Black,
             )
             .clip(boardShape)
-            .background(boardFrameBrush)
-            .border(width = 1.5.dp, brush = boardBorderBrush, shape = boardShape)
-            .padding(BoardInnerPadding),
+            .border(width = 1.5.dp, brush = boardBorderBrush, shape = boardShape),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val density = LocalDensity.current
+            val paddingPx = with(density) { BoardInnerPadding.toPx() }
             val gapPx = with(density) { CellGap.toPx() }
-            val boardSpanPx = with(density) { minOf(maxWidth, maxHeight).toPx() }
-            val cellSizePx = ((boardSpanPx - gapPx * 2f) / 3f).coerceAtLeast(1f)
+            val fullSpanPx = with(density) { minOf(maxWidth, maxHeight).toPx() }.coerceAtLeast(1f)
+            val gridSpanPx = (fullSpanPx - paddingPx * 2f).coerceAtLeast(1f)
+            val cellSizePx = ((gridSpanPx - gapPx * 2f) / 3f).coerceAtLeast(1f)
             val cellSizeDp = with(density) { cellSizePx.toDp() }
 
             fun cellTopLeftPx(index: Int): Offset {
                 val row = index / 3
                 val col = index % 3
                 return Offset(
-                    x = col * (cellSizePx + gapPx),
-                    y = row * (cellSizePx + gapPx),
+                    x = paddingPx + col * (cellSizePx + gapPx),
+                    y = paddingPx + row * (cellSizePx + gapPx),
                 )
             }
 
@@ -163,9 +158,124 @@ fun BoardGrid(
                 )
             }
 
-            // LAYER 1: Tactile recessed 3x3 wells + interactive hit areas
-            Column(
+            // Reactive GPU Point Light state
+            val boardCenter = Offset(fullSpanPx / 2f, fullSpanPx / 2f)
+            val targetLightPos = when {
+                gameState.winner != null && gameState.winningLine.size == GameState.MAX_PIECES_PER_PLAYER -> {
+                    cellCenterPx(gameState.winningLine[1])
+                }
+
+                gameState.selectedCellIndex != null -> {
+                    cellCenterPx(gameState.selectedCellIndex)
+                }
+
+                lastLanding != null -> {
+                    cellCenterPx(lastLanding.cellIndex)
+                }
+
+                else -> boardCenter
+            }
+
+            val targetLightColor = when {
+                gameState.winner != null -> gameState.winner.accentColor()
+                gameState.selectedCellIndex != null -> gameState.currentPlayer.accentColor()
+                lastLanding != null -> lastLanding.player.accentColor()
+                else -> gameState.currentPlayer.accentColor()
+            }
+
+            val baseLightIntensity = when {
+                gameState.winner != null -> 1.15f
+                gameState.selectedCellIndex != null -> 1.05f
+                lastLanding != null -> 0.44f
+                else -> 0.22f
+            }
+
+            val animatedLightPos by animateOffsetAsState(
+                targetValue = targetLightPos,
+                animationSpec = spring(
+                    dampingRatio = 0.80f,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                label = "boardLightPos",
+            )
+
+            val animatedLightColor by animateColorAsState(
+                targetValue = targetLightColor,
+                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                label = "boardLightColor",
+            )
+
+            val animatedBaseLightIntensity by animateFloatAsState(
+                targetValue = baseLightIntensity,
+                animationSpec = tween(durationMillis = 300),
+                label = "boardBaseLightIntensity",
+            )
+
+            // Reactive landing flash & 450ms radial shockwave ripple
+            val landingLightBoost = remember { Animatable(0f) }
+            val rippleProgress = remember {
+                Animatable(
+                    if (isPreview && lastLanding != null && gameState.selectedCellIndex == null && !gameState.isGameOver) {
+                        0.32f
+                    } else {
+                        0f
+                    },
+                )
+            }
+
+            LaunchedEffect(lastLanding?.sequence) {
+                if (lastLanding == null) {
+                    rippleProgress.snapTo(0f)
+                    landingLightBoost.snapTo(0f)
+                    return@LaunchedEffect
+                }
+                if (isPreview) return@LaunchedEffect
+
+                if (lastLanding.isMove) {
+                    delay(85L)
+                }
+
+                launch {
+                    landingLightBoost.snapTo(0.68f)
+                    landingLightBoost.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+                    )
+                }
+
+                rippleProgress.snapTo(0f)
+                rippleProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = RIPPLE_DURATION_MS,
+                        easing = LinearOutSlowInEasing,
+                    ),
+                )
+                rippleProgress.snapTo(0f)
+            }
+
+            val effectiveLightIntensity = (animatedBaseLightIntensity + landingLightBoost.value)
+                .coerceIn(0f, 1.45f)
+
+            val rippleOrigin = lastLanding?.let { cellCenterPx(it.cellIndex) } ?: boardCenter
+            val rippleColor = lastLanding?.player?.accentColor() ?: animatedLightColor
+
+            // LAYER 0 (GPU Surface): Smoked-glass / brushed dark metal + reactive point light + radial shockwave
+            ReactiveBoardSurface(
+                lightPos = animatedLightPos,
+                lightIntensity = effectiveLightIntensity,
+                lightColor = animatedLightColor,
+                rippleOrigin = rippleOrigin,
+                rippleProgress = rippleProgress.value,
+                rippleColor = rippleColor,
                 modifier = Modifier.fillMaxSize(),
+            )
+
+            // LAYER 1: Tactile recessed 3x3 wells with reactive bezel reflection + interactive hit areas
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(BoardInnerPadding),
                 verticalArrangement = Arrangement.spacedBy(CellGap),
             ) {
                 for (row in 0 until 3) {
@@ -184,6 +294,15 @@ fun BoardGrid(
                                 gameState.selectedCellIndex == index
                             val isAvailableTarget = hasAvailableDestinations && occupant == null
 
+                            val center = cellCenterPx(index)
+                            val distToLight = hypot(
+                                center.x - animatedLightPos.x,
+                                center.y - animatedLightPos.y,
+                            ) / fullSpanPx
+                            val lightProximity = ((1f - (distToLight / 0.68f)).coerceIn(0f, 1f)).let {
+                                it * it * effectiveLightIntensity.coerceIn(0f, 1.2f)
+                            }
+
                             val isInteractiveTap = !gameState.isGameOver && when (gameState.phase) {
                                 GamePhase.PLACEMENT -> occupant == null
                                 GamePhase.MOVEMENT -> occupant == gameState.currentPlayer || isAvailableTarget
@@ -198,6 +317,8 @@ fun BoardGrid(
                                 isAvailableTarget = isAvailableTarget,
                                 isWinningCell = isWinningCell,
                                 pulseFraction = destinationPulse,
+                                lightColor = animatedLightColor,
+                                lightProximity = lightProximity,
                                 onClick = {
                                     if (isInteractiveTap) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -213,7 +334,7 @@ fun BoardGrid(
                 }
             }
 
-            // LAYER 2: Animated tactile pieces tracked by stable UiPiece.id
+            // LAYER 2: Animated tactile pieces tracked by stable UiPiece.id (Spring Physics preserved)
             pieces.forEach { piece ->
                 key(piece.id) {
                     val isSelected = !gameState.isGameOver &&
@@ -233,7 +354,7 @@ fun BoardGrid(
                 }
             }
 
-            // LAYER 3: Luminous winning beam & celebratory particle burst
+            // LAYER 3: Dual-stroke pulsing luminous winning beam & celebratory particle burst
             val winner = gameState.winner
             if (winner != null && gameState.winningLine.size == GameState.MAX_PIECES_PER_PLAYER) {
                 WinCelebrationOverlay(
@@ -277,6 +398,8 @@ private fun RecessedBoardWell(
     isAvailableTarget: Boolean,
     isWinningCell: Boolean,
     pulseFraction: Float,
+    lightColor: Color,
+    lightProximity: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -325,15 +448,18 @@ private fun RecessedBoardWell(
             val cornerPx = CellCornerRadius.toPx()
             val cornerRadius = CornerRadius(cornerPx, cornerPx)
 
-            // Base recessed well gradient (darker near top lip, slightly lighter toward bottom wall)
+            // Recessed smoked cavity (semi-translucent so the GPU reactive light subtly bleeds through)
             drawRoundRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(CellWellTop, CellWellBottom),
+                    colors = listOf(
+                        CellWellTop.copy(alpha = 0.88f),
+                        CellWellBottom.copy(alpha = 0.80f),
+                    ),
                 ),
                 cornerRadius = cornerRadius,
             )
 
-            // Soft inner top shadow simulating a physically carved cavity
+            // Soft inner top shadow simulating a physically carved socket
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
@@ -347,17 +473,33 @@ private fun RecessedBoardWell(
                 cornerRadius = cornerRadius,
             )
 
+            // Reactive proximity sheen inside wells closest to the GPU point light
+            val clampedProx = lightProximity.coerceIn(0f, 1f)
+            if (clampedProx > 0.02f) {
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            lightColor.copy(alpha = 0.14f * clampedProx),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width / 2f, size.height / 2f),
+                        radius = size.minDimension * 0.78f,
+                    ),
+                    cornerRadius = cornerRadius,
+                )
+            }
+
             // Selected socket under-glow beneath lifted piece
             if (selectedTintAlpha > 0.01f) {
                 drawRoundRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            activeAccent.copy(alpha = 0.22f * selectedTintAlpha),
-                            currentPlayer.containerColor().copy(alpha = 0.35f * selectedTintAlpha),
+                            activeAccent.copy(alpha = 0.25f * selectedTintAlpha),
+                            currentPlayer.containerColor().copy(alpha = 0.38f * selectedTintAlpha),
                             Color.Transparent,
                         ),
                         center = Offset(size.width / 2f, size.height / 2f),
-                        radius = size.minDimension * 0.68f,
+                        radius = size.minDimension * 0.70f,
                     ),
                     cornerRadius = cornerRadius,
                 )
@@ -368,12 +510,12 @@ private fun RecessedBoardWell(
                 drawRoundRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            winnerAccent.copy(alpha = 0.28f * winningTintAlpha),
-                            winner.containerColor().copy(alpha = 0.45f * winningTintAlpha),
+                            winnerAccent.copy(alpha = 0.30f * winningTintAlpha),
+                            winner.containerColor().copy(alpha = 0.48f * winningTintAlpha),
                             Color.Transparent,
                         ),
                         center = Offset(size.width / 2f, size.height / 2f),
-                        radius = size.minDimension * 0.72f,
+                        radius = size.minDimension * 0.74f,
                     ),
                     cornerRadius = cornerRadius,
                 )
@@ -399,27 +541,32 @@ private fun RecessedBoardWell(
                 )
 
                 drawCircle(
-                    color = activeAccent.copy(alpha = 0.14f + 0.22f * pulseFraction),
+                    color = activeAccent.copy(alpha = 0.16f + 0.24f * pulseFraction),
                     radius = ringRadius,
                     center = center,
                     style = Stroke(width = 1.6.dp.toPx()),
                 )
 
                 drawCircle(
-                    color = activeAccent.copy(alpha = 0.48f + 0.38f * pulseFraction),
+                    color = activeAccent.copy(alpha = 0.52f + 0.38f * pulseFraction),
                     radius = dotRadius,
                     center = center,
                 )
             }
 
-            // Subtle bottom rim catch-light + dark top bevel for concave depth
-            val strokePx = 1.15.dp.toPx()
+            // Concave rim bevel catching both ambient light and nearby GPU point light
+            val strokePx = 1.2.dp.toPx()
+            val reactiveBevelBottom = lerp(
+                CellBottomLipHighlight,
+                lightColor.copy(alpha = 0.42f),
+                clampedProx * 0.85f,
+            )
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
                         Color.Black.copy(alpha = 0.52f),
-                        Color.Transparent,
-                        CellBottomLipHighlight,
+                        lightColor.copy(alpha = 0.14f * clampedProx),
+                        reactiveBevelBottom,
                     ),
                 ),
                 topLeft = Offset(strokePx / 2f, strokePx / 2f),
@@ -430,9 +577,9 @@ private fun RecessedBoardWell(
 
             // Contextual highlight border (winning > selected > pulsing destination)
             val accentBorderColor = when {
-                winningTintAlpha > 0.01f -> winnerAccent.copy(alpha = 0.80f * winningTintAlpha)
-                selectedTintAlpha > 0.01f -> activeAccent.copy(alpha = 0.68f * selectedTintAlpha)
-                isAvailableTarget -> activeAccent.copy(alpha = 0.22f + 0.42f * pulseFraction)
+                winningTintAlpha > 0.01f -> winnerAccent.copy(alpha = 0.85f * winningTintAlpha)
+                selectedTintAlpha > 0.01f -> activeAccent.copy(alpha = 0.72f * selectedTintAlpha)
+                isAvailableTarget -> activeAccent.copy(alpha = 0.24f + 0.44f * pulseFraction)
                 else -> Color.Transparent
             }
             if (accentBorderColor.alpha > 0.01f) {
@@ -522,7 +669,7 @@ private fun AnimatedBoardPiece(
     )
 
     val dimAlpha by animateFloatAsState(
-        targetValue = if (isDimmed) 0.36f else 1f,
+        targetValue = if (isDimmed) 0.34f else 1f,
         animationSpec = tween(durationMillis = 240),
         label = "pieceDimAlpha_${piece.id}",
     )
@@ -592,6 +739,22 @@ private fun WinCelebrationOverlay(
         Animatable(if (isPreview) 0.36f else 0f)
     }
 
+    val beamPulse = if (isPreview) {
+        0.72f
+    } else {
+        val pulseTransition = rememberInfiniteTransition(label = "winningBeamPulseTransition")
+        val value by pulseTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "winningBeamPulse",
+        )
+        value
+    }
+
     val particles = remember(winningCenters) {
         buildList {
             val particlesPerCell = 8
@@ -654,35 +817,41 @@ private fun WinCelebrationOverlay(
                 y = lineStart.y + (lineEnd.y - lineStart.y) * progress,
             )
 
-            // Outer soft luminous beam
+            // Pulsing dual-stroke luminous winning line:
+            // 1. Wide outer diffuse halo
             drawLine(
-                color = accent.copy(alpha = 0.24f),
+                color = accent.copy(alpha = 0.20f + 0.14f * beamPulse),
                 start = lineStart,
                 end = currentEnd,
-                strokeWidth = 22.dp.toPx(),
+                strokeWidth = (26.dp + 7.dp * beamPulse).toPx(),
                 cap = StrokeCap.Round,
             )
-            // Mid intense glow
+            // 2. Intense colored bloom stroke
             drawLine(
-                color = accent.copy(alpha = 0.56f),
+                color = lerp(accent, highlight, 0.35f).copy(alpha = 0.56f + 0.22f * beamPulse),
                 start = lineStart,
                 end = currentEnd,
-                strokeWidth = 10.dp.toPx(),
+                strokeWidth = (11.dp + 3.dp * beamPulse).toPx(),
                 cap = StrokeCap.Round,
             )
-            // Crisp glowing core
+            // 3. Crisp pulsing bright white inner core
             drawLine(
-                color = lerp(accent, Color.White, 0.72f),
+                color = Color.White.copy(alpha = 0.88f + 0.12f * beamPulse),
                 start = lineStart,
                 end = currentEnd,
-                strokeWidth = 4.2.dp.toPx(),
+                strokeWidth = (4.0.dp + 1.1.dp * beamPulse).toPx(),
                 cap = StrokeCap.Round,
             )
 
             // Leading spark while beam travels across the 3 cells
             if (progress < 0.99f) {
                 drawCircle(
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = accent.copy(alpha = 0.45f),
+                    radius = 12.dp.toPx(),
+                    center = currentEnd,
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.96f),
                     radius = 5.5.dp.toPx(),
                     center = currentEnd,
                 )
@@ -708,8 +877,8 @@ private fun WinCelebrationOverlay(
                 }
 
                 drawCircle(
-                    color = particleColor.copy(alpha = alpha * 0.32f),
-                    radius = radiusPx * 2.1f,
+                    color = particleColor.copy(alpha = alpha * 0.34f),
+                    radius = radiusPx * 2.2f,
                     center = Offset(px, py),
                 )
                 drawCircle(
