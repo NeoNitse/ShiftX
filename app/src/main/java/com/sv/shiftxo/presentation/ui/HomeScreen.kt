@@ -28,8 +28,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -41,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -62,6 +59,8 @@ import com.sv.shiftxo.presentation.state.MatchConfig
 import com.sv.shiftxo.presentation.state.MatchSeries
 import com.sv.shiftxo.presentation.state.displayLabel
 import com.sv.shiftxo.presentation.ui.components.PieceView
+import com.sv.shiftxo.presentation.ui.components.ShiftActionButton
+import com.sv.shiftxo.presentation.ui.components.ShiftPlayIcon
 import com.sv.shiftxo.presentation.ui.shaders.AmbientMeshBackground
 import com.sv.shiftxo.presentation.ui.theme.CardTopRim
 import com.sv.shiftxo.presentation.ui.theme.CellWellTop
@@ -69,7 +68,6 @@ import com.sv.shiftxo.presentation.ui.theme.PlayerOColor
 import com.sv.shiftxo.presentation.ui.theme.PlayerOContainer
 import com.sv.shiftxo.presentation.ui.theme.PlayerXColor
 import com.sv.shiftxo.presentation.ui.theme.PlayerXContainer
-import com.sv.shiftxo.presentation.ui.theme.PlayerXOnAccent
 import com.sv.shiftxo.presentation.ui.theme.ShiftXOTheme
 import com.sv.shiftxo.presentation.ui.theme.SubtleOutline
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedBottom
@@ -89,6 +87,11 @@ fun HomeScreen(
     var selectedSeries by remember(initialConfig) { mutableStateOf(initialConfig.series) }
 
     val activeAccent = if (selectedMode == GameMode.VS_CPU) PlayerXColor else PlayerOColor
+    val animatedCtaAccent by animateColorAsState(
+        targetValue = activeAccent,
+        animationSpec = tween(durationMillis = 280),
+        label = "homePlayButtonAccent",
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
         AmbientMeshBackground(
@@ -199,43 +202,32 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(24.dp))
                 }
 
-                // Protagonist CTA anchored in natural thumb zone
-                val ctaShape = RoundedCornerShape(18.dp)
-                Button(
-                    onClick = {
-                        onPlayClick(
-                            MatchConfig(
-                                mode = selectedMode,
-                                cpuDifficulty = selectedDifficulty,
-                                series = selectedSeries,
-                            ),
-                        )
-                    },
+                // Centered floating glass capsule CTA in natural thumb zone
+                Box(
                     modifier = Modifier
-                        .widthIn(max = 440.dp)
                         .fillMaxWidth()
-                        .height(56.dp)
-                        .shadow(
-                            elevation = 14.dp,
-                            shape = ctaShape,
-                            ambientColor = PlayerXColor,
-                            spotColor = PlayerXColor,
-                        ),
-                    shape = ctaShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PlayerXColor,
-                        contentColor = PlayerXOnAccent,
-                    ),
+                        .padding(bottom = 8.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
+                    ShiftActionButton(
                         text = "Jugar",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.2.sp,
-                        ),
-                        maxLines = 1,
-                        softWrap = false,
+                        accentColor = animatedCtaAccent,
+                        compact = false,
+                        onClick = {
+                            onPlayClick(
+                                MatchConfig(
+                                    mode = selectedMode,
+                                    cpuDifficulty = selectedDifficulty,
+                                    series = selectedSeries,
+                                ),
+                            )
+                        },
+                        icon = { tint ->
+                            ShiftPlayIcon(
+                                tint = tint,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        },
                     )
                 }
             }

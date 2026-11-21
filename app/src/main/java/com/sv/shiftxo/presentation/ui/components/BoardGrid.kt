@@ -2,6 +2,7 @@ package com.sv.shiftxo.presentation.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -52,7 +53,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -69,6 +73,7 @@ import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.presentation.state.LandingPulse
+import com.sv.shiftxo.presentation.state.LastMove
 import com.sv.shiftxo.presentation.state.UiPiece
 import com.sv.shiftxo.presentation.ui.shaders.ReactiveBoardSurface
 import com.sv.shiftxo.presentation.ui.theme.BoardRimHighlight
@@ -90,11 +95,28 @@ private val BoardInnerPadding = 10.dp
 private val CellGap = 9.dp
 private val CellCornerRadius = 16.dp
 private const val RIPPLE_DURATION_MS = 450
+private const val WIN_GLIDE_DURATION_MS = 360
+private const val WIN_COMET_DURATION_MS = 420
+private const val WIN_BREATH_PAUSE_MS = 240L
+private const val REPLAY_ORIGIN_PULSE_MS = 280
+private const val REPLAY_PLACEMENT_PULSE_MS = 240
+private const val REPLAY_SLOWMO_GLIDE_MS = 620
+private const val REPLAY_BREATH_PAUSE_MS = 200L
+
+data class BoardChoreographyCallbacks(
+    val onCelebrationReady: () -> Unit = {},
+    val onReplayStarted: () -> Unit = {},
+    val onReplayPickup: () -> Unit = {},
+    val onReplayLand: (isMove: Boolean) -> Unit = {},
+    val onReplayVictory: () -> Unit = {},
+    val onReplayFinished: () -> Unit = {},
+)
 
 @Composable
 fun BoardGrid(
     gameState: GameState,
     pieces: List<UiPiece>,
+    lastMove: LastMove?,
     lastLanding: LandingPulse?,
     onCellTap: (Int) -> Unit,
     onDragMove: (fromIndex: Int, toIndex: Int) -> Unit,
@@ -102,12 +124,34 @@ fun BoardGrid(
     onDragInvalidDrop: () -> Unit,
     modifier: Modifier = Modifier,
     isInputEnabled: Boolean = true,
+    replayTrigger: Int = 0,
+    choreographyCallbacks: BoardChoreographyCallbacks = BoardChoreographyCallbacks(),
 ) {
     val isPreview = LocalInspectionMode.current
     val boardShape = RoundedCornerShape(BoardCornerRadius)
 
+    val latestCallbacks = rememberUpdatedState(choreographyCallbacks)
+
+    // Staggered celebration & slow-motion replay visual states (never mutate domain state)
+    var celebrationVisible by remember { mutableStateOf(isPreview && gameState.winner != null) }
+    var celebrationPlayKey by remember { mutableIntStateOf(0) }
+    var replayPieceId by remember { mutableStateOf<String?>(null) }
+    var isReplayMovementMode by remember { mutableStateOf(false) }
+
+    val cometProgress = remember { Animatable(0f) }
+    var cometIntensity by remember { mutableFloatStateOf(1f) }
+    val replayOriginPulse = remember { Animatable(0f) }
+    val replayMoveProgress = remember { Animatable(1f) }
+    val replayLift = remember { Animatable(0f) }
+    val replayScale = remember { Animatable(1f) }
+    val replayPlacementAlpha = remember { Animatable(1f) }
+
     val winnerRimTint by animateColorAsState(
-        targetValue = gameState.winner?.accentColor()?.copy(alpha = 0.68f) ?: BoardRimHighlight,
+        targetValue = if (celebrationVisible && gameState.winner != null) {
+            gameState.winner.accentColor().copy(alpha = 0.68f)
+        } else {
+            BoardRimHighlight
+        },
         animationSpec = tween(durationMillis = 320),
         label = "boardRimTint",
     )
@@ -132,6 +176,46 @@ fun BoardGrid(
             dragDeltaState.value = Offset.Zero
             pendingReleaseDeltas.clear()
         }
+    }
+
+    // Staggered winning choreography on initial win detection
+    LaunchedEffect(gameState.winner, lastLanding?.sequence) {
+        if (gameState.winner == null) {
+            celebrationVisible = false
+            cometProgress.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (isPreview) {
+            celebrationVisible = true
+            return@LaunchedEffect
+        }
+
+        celebrationVisible = false
+        val winningMove = lastMove
+        val isMovedWin = winningMove?.fromIndex != null
+
+        if (isMovedWin) {
+            cometIntensity = 1.0f
+            cometProgress.snapTo(0f)
+            launch {
+                cometProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = WIN_COMET_DURATION_MS,
+                        easing = FastOutSlowInEasing,
+                    ),
+                )
+                cometProgress.snapTo(0f)
+            }
+            val slideWaitMs = if (lastLanding?.isDragDrop == true) 80L else WIN_GLIDE_DURATION_MS.toLong()
+            delay(slideWaitMs + WIN_BREATH_PAUSE_MS)
+        } else {
+            delay(WIN_BREATH_PAUSE_MS)
+        }
+
+        celebrationPlayKey++
+        celebrationVisible = true
+        latestCallbacks.value.onCelebrationReady()
     }
 
     val isDraggingActive = draggingPieceId != null
@@ -215,7 +299,7 @@ fun BoardGrid(
             val latestOnDragPickup = rememberUpdatedState(onDragPickup)
             val latestOnDragInvalidDrop = rememberUpdatedState(onDragInvalidDrop)
 
-            // Reactive GPU Point Light state (tracks dragging finger live in Draw phase!)
+            // Reactive GPU Point Light state (tracks dragging finger & slow-mo replay live in Draw phase)
             val boardCenter = Offset(fullSpanPx / 2f, fullSpanPx / 2f)
             val targetLightPos = when {
                 gameState.winner != null && gameState.winningLine.size == GameState.MAX_PIECES_PER_PLAYER -> {
@@ -248,6 +332,7 @@ fun BoardGrid(
             }
 
             val baseLightIntensity = when {
+                replayPieceId != null -> 1.18f
                 gameState.winner != null -> 1.15f
                 gameState.isDraw -> 0.24f
                 isDraggingActive -> 1.12f
@@ -297,9 +382,10 @@ fun BoardGrid(
                 }
                 if (isPreview) return@LaunchedEffect
 
-                // Immediate shockwave on placement or Drag & Drop; brief sync delay on 2-tap spring slide
+                // Immediate shockwave on placement or Drag & Drop; brief sync delay on 2-tap / winning glide
                 if (lastLanding.isMove && !lastLanding.isDragDrop) {
-                    delay(85L)
+                    val isWinMove = lastMove?.isWinningMove == true
+                    delay(if (isWinMove) 260L else 85L)
                 }
 
                 launch {
@@ -321,11 +407,150 @@ fun BoardGrid(
                 rippleProgress.snapTo(0f)
             }
 
+            // On-demand slow-motion replay choreography (purely visual, cancels cleanly on round reset)
+            LaunchedEffect(replayTrigger, gameState.winner) {
+                val moveToReplay = lastMove
+                if (replayTrigger <= 0 || gameState.winner == null || moveToReplay == null || isPreview) {
+                    return@LaunchedEffect
+                }
+
+                latestCallbacks.value.onReplayStarted()
+                try {
+                    celebrationVisible = false
+                    replayPieceId = moveToReplay.pieceId
+
+                    if (moveToReplay.fromIndex != null) {
+                        isReplayMovementMode = true
+                        replayMoveProgress.snapTo(0f)
+                        replayLift.snapTo(0f)
+                        replayScale.snapTo(1f)
+                        replayOriginPulse.snapTo(0f)
+                        cometIntensity = 1.55f
+                        cometProgress.snapTo(0f)
+
+                        // 1. Origin pulse (~280 ms) + pickup audio/haptic + piece lift
+                        latestCallbacks.value.onReplayPickup()
+                        launch {
+                            replayLift.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+                        }
+                        launch {
+                            replayScale.animateTo(1.12f, tween(220, easing = FastOutSlowInEasing))
+                        }
+                        replayOriginPulse.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(REPLAY_ORIGIN_PULSE_MS, easing = FastOutSlowInEasing),
+                        )
+                        replayOriginPulse.snapTo(0f)
+
+                        // 2. Slow-motion glide (~620 ms) + intense comet trail
+                        launch {
+                            cometProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(REPLAY_SLOWMO_GLIDE_MS, easing = FastOutSlowInEasing),
+                            )
+                            cometProgress.snapTo(0f)
+                        }
+                        replayMoveProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(REPLAY_SLOWMO_GLIDE_MS, easing = FastOutSlowInEasing),
+                        )
+
+                        // 3. Landing shockwave + move sound/haptic + settle
+                        latestCallbacks.value.onReplayLand(true)
+                        launch {
+                            landingLightBoost.snapTo(0.75f)
+                            landingLightBoost.animateTo(0f, tween(500, easing = FastOutSlowInEasing))
+                        }
+                        launch {
+                            rippleProgress.snapTo(0f)
+                            rippleProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(RIPPLE_DURATION_MS, easing = LinearOutSlowInEasing),
+                            )
+                            rippleProgress.snapTo(0f)
+                        }
+                        launch { replayLift.animateTo(0f, tween(140)) }
+                        replayScale.animateTo(1f, tween(140))
+                    } else {
+                        isReplayMovementMode = false
+                        replayPlacementAlpha.snapTo(0f)
+                        replayScale.snapTo(0.24f)
+                        replayOriginPulse.snapTo(0f)
+
+                        // 1. Destination pulse (~240 ms)
+                        replayOriginPulse.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(REPLAY_PLACEMENT_PULSE_MS, easing = FastOutSlowInEasing),
+                        )
+                        replayOriginPulse.snapTo(0f)
+
+                        // 2. Slow elastic pop-in (~450 ms) + shockwave + place sound/haptic
+                        latestCallbacks.value.onReplayLand(false)
+                        launch {
+                            landingLightBoost.snapTo(0.70f)
+                            landingLightBoost.animateTo(0f, tween(480, easing = FastOutSlowInEasing))
+                        }
+                        launch {
+                            rippleProgress.snapTo(0f)
+                            rippleProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(RIPPLE_DURATION_MS, easing = LinearOutSlowInEasing),
+                            )
+                            rippleProgress.snapTo(0f)
+                        }
+                        launch {
+                            replayPlacementAlpha.animateTo(1f, tween(180))
+                        }
+                        replayScale.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(
+                                dampingRatio = 0.56f,
+                                stiffness = 175f,
+                            ),
+                        )
+                    }
+
+                    // 4. Short breath (~200 ms) then re-ignite winning beam, particles & victory chord
+                    delay(REPLAY_BREATH_PAUSE_MS)
+                    replayPieceId = null
+                    celebrationPlayKey++
+                    celebrationVisible = true
+                    latestCallbacks.value.onReplayVictory()
+                    latestCallbacks.value.onCelebrationReady()
+                } finally {
+                    replayPieceId = null
+                    replayOriginPulse.snapTo(0f)
+                    cometProgress.snapTo(0f)
+                    replayMoveProgress.snapTo(1f)
+                    replayLift.snapTo(0f)
+                    replayScale.snapTo(1f)
+                    replayPlacementAlpha.snapTo(1f)
+                    latestCallbacks.value.onReplayFinished()
+                }
+            }
+
             val liveLightPosProvider: () -> Offset = {
-                if (draggingPieceId != null && draggingOriginCell in 0 until GameState.BOARD_SIZE) {
-                    cellCenterPx(draggingOriginCell) + dragDeltaState.value
-                } else {
-                    animatedLightPosState.value
+                val activeReplayMove = if (replayPieceId != null) lastMove else null
+                when {
+                    activeReplayMove != null && activeReplayMove.fromIndex != null -> {
+                        val fromCenter = cellCenterPx(activeReplayMove.fromIndex)
+                        val toCenter = cellCenterPx(activeReplayMove.toIndex)
+                        val p = replayMoveProgress.value
+                        Offset(
+                            x = fromCenter.x + (toCenter.x - fromCenter.x) * p,
+                            y = fromCenter.y + (toCenter.y - fromCenter.y) * p,
+                        )
+                    }
+
+                    activeReplayMove != null -> {
+                        cellCenterPx(activeReplayMove.toIndex)
+                    }
+
+                    draggingPieceId != null && draggingOriginCell in 0 until GameState.BOARD_SIZE -> {
+                        cellCenterPx(draggingOriginCell) + dragDeltaState.value
+                    }
+
+                    else -> animatedLightPosState.value
                 }
             }
 
@@ -333,8 +558,12 @@ fun BoardGrid(
                 (animatedBaseLightIntensityState.value + landingLightBoost.value).coerceIn(0f, 1.45f)
             }
 
-            val rippleOrigin = lastLanding?.let { cellCenterPx(it.cellIndex) } ?: boardCenter
-            val rippleColor = lastLanding?.player?.accentColor() ?: animatedLightColor
+            val rippleOrigin = lastMove?.let { cellCenterPx(it.toIndex) }
+                ?: lastLanding?.let { cellCenterPx(it.cellIndex) }
+                ?: boardCenter
+            val rippleColor = lastMove?.player?.accentColor()
+                ?: lastLanding?.player?.accentColor()
+                ?: animatedLightColor
 
             // Unified gesture surface: instant PLACEMENT tap + Drag & Drop & 2-Tap coexistence in MOVEMENT
             Box(
@@ -471,7 +700,7 @@ fun BoardGrid(
                             for (col in 0 until 3) {
                                 val index = row * 3 + col
                                 val occupant = gameState.board[index]
-                                val isWinningCell = index in gameState.winningLine
+                                val isWinningCell = celebrationVisible && index in gameState.winningLine
                                 val isSelected = !gameState.isGameOver &&
                                     gameState.phase == GamePhase.MOVEMENT &&
                                     (gameState.selectedCellIndex == index || draggingOriginCell == index)
@@ -507,7 +736,41 @@ fun BoardGrid(
                     }
                 }
 
-                // LAYER 2: Animated tactile pieces tracked by stable UiPiece.id (Spring Physics + 120 FPS Drag)
+                // LAYER 1.5: Persistent Ghost Trail (origin silhouette + subtle trajectory for last MOVEMENT)
+                if (lastMove != null && lastMove.fromIndex != null) {
+                    val hideGhostDuringReplayStart = replayPieceId == lastMove.pieceId && isReplayMovementMode
+                    GhostTrailOverlay(
+                        lastMove = lastMove,
+                        originTopLeft = cellTopLeftPx(lastMove.fromIndex),
+                        fromCenter = cellCenterPx(lastMove.fromIndex),
+                        toCenter = cellCenterPx(lastMove.toIndex),
+                        cellSizePx = cellSizePx,
+                        isOriginEmpty = gameState.board[lastMove.fromIndex] == null && !hideGhostDuringReplayStart,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(0.5f),
+                    )
+                }
+
+                // LAYER 1.8: Winning / Replay Comet Trail + Origin/Destination Pulse (100% deferred Draw reads)
+                if (lastMove != null) {
+                    val pulseCellIndex = lastMove.fromIndex ?: lastMove.toIndex
+                    CometAndPulseOverlay(
+                        lastMove = lastMove,
+                        fromCenter = lastMove.fromIndex?.let(::cellCenterPx),
+                        toCenter = cellCenterPx(lastMove.toIndex),
+                        pulseCenter = cellCenterPx(pulseCellIndex),
+                        cellSizePx = cellSizePx,
+                        cometProgressProvider = { cometProgress.value },
+                        cometIntensityProvider = { cometIntensity },
+                        originPulseProvider = { replayOriginPulse.value },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(1.5f),
+                    )
+                }
+
+                // LAYER 2: Animated tactile pieces tracked by stable UiPiece.id (Spring Physics + Drag + Slow-Mo Replay)
                 pieces.forEach { piece ->
                     key(piece.id) {
                         val isDragged = draggingPieceId == piece.id
@@ -515,10 +778,21 @@ fun BoardGrid(
                             gameState.phase == GamePhase.MOVEMENT &&
                             gameState.selectedCellIndex == piece.cellIndex &&
                             !isDragged
-                        val isWinningPiece = piece.cellIndex in gameState.winningLine
-                        val isDimmed = gameState.winner != null && !isWinningPiece
+                        val isWinningPiece = celebrationVisible && piece.cellIndex in gameState.winningLine
+                        val isDimmed = gameState.winner != null && celebrationVisible && !isWinningPiece
                         val isMovableCandidate = isAwaitingMovementSelection &&
                             piece.player == gameState.currentPlayer
+                        val isExpressiveWinningGlide = lastMove?.isWinningMove == true &&
+                            lastMove.pieceId == piece.id &&
+                            lastMove.fromIndex != null &&
+                            lastLanding?.isDragDrop != true
+
+                        val isThisPieceReplaying = replayPieceId == piece.id
+                        val replayStartDelta = if (isThisPieceReplaying && lastMove?.fromIndex != null) {
+                            cellTopLeftPx(lastMove.fromIndex) - cellTopLeftPx(lastMove.toIndex)
+                        } else {
+                            Offset.Zero
+                        }
 
                         AnimatedBoardPiece(
                             piece = piece,
@@ -528,6 +802,14 @@ fun BoardGrid(
                             isDragged = isDragged,
                             isWinningPiece = isWinningPiece,
                             isDimmed = isDimmed,
+                            isExpressiveWinningGlide = isExpressiveWinningGlide,
+                            isReplaying = isThisPieceReplaying,
+                            isReplayMovement = isThisPieceReplaying && isReplayMovementMode,
+                            replayOriginDelta = replayStartDelta,
+                            replayMoveProgressProvider = { replayMoveProgress.value },
+                            replayLiftProvider = { replayLift.value },
+                            replayScaleProvider = { replayScale.value },
+                            replayPlacementAlphaProvider = { replayPlacementAlpha.value },
                             dragDeltaProvider = { dragDeltaState.value },
                             peekReleaseDelta = { pendingReleaseDeltas[piece.id] ?: Offset.Zero },
                             consumeReleaseDelta = { pendingReleaseDeltas.remove(piece.id) ?: Offset.Zero },
@@ -540,7 +822,10 @@ fun BoardGrid(
 
                 // LAYER 3: Dual-stroke pulsing luminous winning beam + dedicated 120 FPS victory particles
                 val winner = gameState.winner
-                if (winner != null && gameState.winningLine.size == GameState.MAX_PIECES_PER_PLAYER) {
+                if (winner != null &&
+                    celebrationVisible &&
+                    gameState.winningLine.size == GameState.MAX_PIECES_PER_PLAYER
+                ) {
                     val winningCenters = remember(gameState.winningLine, fullSpanPx) {
                         gameState.winningLine.map(::cellCenterPx)
                     }
@@ -548,6 +833,7 @@ fun BoardGrid(
                         winner = winner,
                         winningCenters = winningCenters,
                         cellSizePx = cellSizePx,
+                        playKey = celebrationPlayKey,
                         modifier = Modifier
                             .fillMaxSize()
                             .zIndex(10f),
@@ -556,12 +842,247 @@ fun BoardGrid(
                         winner = winner,
                         winningCenters = winningCenters,
                         cellSizePx = cellSizePx,
+                        playKey = celebrationPlayKey,
                         modifier = Modifier
                             .fillMaxSize()
                             .zIndex(11f),
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GhostTrailOverlay(
+    lastMove: LastMove,
+    originTopLeft: Offset,
+    fromCenter: Offset,
+    toCenter: Offset,
+    cellSizePx: Float,
+    isOriginEmpty: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val accent = lastMove.player.accentColor()
+    val highlight = lastMove.player.highlightColor()
+    val isWinning = lastMove.isWinningMove
+
+    val dashEffect = remember {
+        PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f)
+    }
+
+    Canvas(modifier = modifier) {
+        val cornerPx = CellCornerRadius.toPx()
+        val cornerRadius = CornerRadius(cornerPx, cornerPx)
+
+        // 1. Origin cell subtle rim + translucent dashed piece silhouette (when empty)
+        if (isOriginEmpty) {
+            val rimAlpha = if (isWinning) 0.42f else 0.24f
+            val silhouetteAlpha = if (isWinning) 0.36f else 0.26f
+
+            drawRoundRect(
+                color = accent.copy(alpha = rimAlpha),
+                topLeft = originTopLeft + Offset(1.dp.toPx(), 1.dp.toPx()),
+                size = Size(cellSizePx - 2.dp.toPx(), cellSizePx - 2.dp.toPx()),
+                cornerRadius = cornerRadius,
+                style = Stroke(width = 1.25.dp.toPx(), pathEffect = dashEffect),
+            )
+
+            val ghostSpan = cellSizePx * 0.46f
+            val half = ghostSpan / 2f
+            val strokePx = (cellSizePx * 0.085f).coerceAtLeast(3f)
+
+            when (lastMove.player) {
+                Player.X -> {
+                    drawLine(
+                        color = accent.copy(alpha = silhouetteAlpha),
+                        start = Offset(fromCenter.x - half, fromCenter.y - half),
+                        end = Offset(fromCenter.x + half, fromCenter.y + half),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                        pathEffect = dashEffect,
+                    )
+                    drawLine(
+                        color = accent.copy(alpha = silhouetteAlpha),
+                        start = Offset(fromCenter.x + half, fromCenter.y - half),
+                        end = Offset(fromCenter.x - half, fromCenter.y + half),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                        pathEffect = dashEffect,
+                    )
+                }
+
+                Player.O -> {
+                    drawCircle(
+                        color = accent.copy(alpha = silhouetteAlpha),
+                        radius = half,
+                        center = fromCenter,
+                        style = Stroke(
+                            width = strokePx,
+                            cap = StrokeCap.Round,
+                            pathEffect = dashEffect,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // 2. Clean gradient trajectory connecting origin center -> destination center
+        val dx = toCenter.x - fromCenter.x
+        val dy = toCenter.y - fromCenter.y
+        val dist = hypot(dx, dy)
+        if (dist > cellSizePx * 0.4f) {
+            val ux = dx / dist
+            val uy = dy / dist
+            val trimStart = cellSizePx * 0.27f
+            val trimEnd = cellSizePx * 0.31f
+            val lineStart = Offset(fromCenter.x + ux * trimStart, fromCenter.y + uy * trimStart)
+            val lineEnd = Offset(toCenter.x - ux * trimEnd, toCenter.y - uy * trimEnd)
+
+            val startAlpha = if (isWinning) 0.12f else 0.06f
+            val endAlpha = if (isWinning) 0.56f else 0.36f
+            val lineStroke = if (isWinning) 2.5.dp.toPx() else 2.0.dp.toPx()
+
+            drawLine(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        accent.copy(alpha = startAlpha),
+                        lerp(accent, highlight, 0.3f).copy(alpha = endAlpha),
+                    ),
+                    start = lineStart,
+                    end = lineEnd,
+                ),
+                start = lineStart,
+                end = lineEnd,
+                strokeWidth = lineStroke,
+                cap = StrokeCap.Round,
+            )
+
+            // Crisp minimal directional chevron at tip pointing toward destination
+            val headLen = 6.5.dp.toPx()
+            val perpX = -uy
+            val perpY = ux
+            val backX = lineEnd.x - ux * headLen
+            val backY = lineEnd.y - uy * headLen
+            val wing = headLen * 0.58f
+
+            val chevron = Path().apply {
+                moveTo(backX + perpX * wing, backY + perpY * wing)
+                lineTo(lineEnd.x, lineEnd.y)
+                lineTo(backX - perpX * wing, backY - perpY * wing)
+            }
+            drawPath(
+                path = chevron,
+                color = lerp(accent, highlight, 0.35f).copy(alpha = endAlpha * 1.1f),
+                style = Stroke(
+                    width = lineStroke,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CometAndPulseOverlay(
+    lastMove: LastMove,
+    fromCenter: Offset?,
+    toCenter: Offset,
+    pulseCenter: Offset,
+    cellSizePx: Float,
+    cometProgressProvider: () -> Float,
+    cometIntensityProvider: () -> Float,
+    originPulseProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val accent = lastMove.player.accentColor()
+    val highlight = lastMove.player.highlightColor()
+
+    Canvas(modifier = modifier) {
+        // 1. Origin / Destination replay highlight pulse
+        val pulse = originPulseProvider()
+        if (pulse in 0.005f..0.995f) {
+            val fade = (1f - pulse) * (1f - pulse)
+            val ringRadius = cellSizePx * (0.20f + 0.32f * pulse)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.34f * fade),
+                        Color.Transparent,
+                    ),
+                    center = pulseCenter,
+                    radius = cellSizePx * 0.56f,
+                ),
+                center = pulseCenter,
+                radius = cellSizePx * 0.56f,
+            )
+            drawCircle(
+                color = lerp(accent, Color.White, 0.35f).copy(alpha = 0.80f * fade),
+                radius = ringRadius,
+                center = pulseCenter,
+                style = Stroke(width = (3.2.dp.toPx() * (1f - pulse * 0.45f)).coerceAtLeast(1.2f)),
+            )
+        }
+
+        // 2. Luminous Comet Trail following the winning / replayed piece from origin to destination
+        val p = cometProgressProvider()
+        if (fromCenter != null && p in 0.005f..0.995f) {
+            val intensity = cometIntensityProvider().coerceIn(0.5f, 1.8f)
+            val tailT = (p - 0.58f).coerceAtLeast(0f)
+            val tailPos = Offset(
+                x = fromCenter.x + (toCenter.x - fromCenter.x) * tailT,
+                y = fromCenter.y + (toCenter.y - fromCenter.y) * tailT,
+            )
+            val headPos = Offset(
+                x = fromCenter.x + (toCenter.x - fromCenter.x) * p,
+                y = fromCenter.y + (toCenter.y - fromCenter.y) * p,
+            )
+
+            val fadeIn = (p / 0.12f).coerceIn(0f, 1f)
+            val fadeOut = (1f - ((p - 0.72f) / 0.28f).coerceIn(0f, 1f))
+            val env = fadeIn * fadeOut
+
+            // Wide diffuse colored aura ribbon
+            drawLine(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        accent.copy(alpha = (0.34f * intensity * env).coerceIn(0f, 0.75f)),
+                    ),
+                    start = tailPos,
+                    end = headPos,
+                ),
+                start = tailPos,
+                end = headPos,
+                strokeWidth = (22.dp * intensity).toPx(),
+                cap = StrokeCap.Round,
+            )
+
+            // Crisp luminous comet core
+            drawLine(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        lerp(highlight, Color.White, 0.55f).copy(
+                            alpha = (0.68f * intensity * env).coerceIn(0f, 0.95f),
+                        ),
+                    ),
+                    start = tailPos,
+                    end = headPos,
+                ),
+                start = tailPos,
+                end = headPos,
+                strokeWidth = (6.5.dp * intensity).toPx(),
+                cap = StrokeCap.Round,
+            )
+
+            // Glowing comet head spark
+            drawCircle(
+                color = Color.White.copy(alpha = (0.72f * env).coerceIn(0f, 0.9f)),
+                radius = (5.5.dp * intensity).toPx(),
+                center = headPos,
+            )
         }
     }
 }
@@ -798,6 +1319,14 @@ private fun AnimatedBoardPiece(
     isDragged: Boolean,
     isWinningPiece: Boolean,
     isDimmed: Boolean,
+    isExpressiveWinningGlide: Boolean,
+    isReplaying: Boolean,
+    isReplayMovement: Boolean,
+    replayOriginDelta: Offset,
+    replayMoveProgressProvider: () -> Float,
+    replayLiftProvider: () -> Float,
+    replayScaleProvider: () -> Float,
+    replayPlacementAlphaProvider: () -> Float,
     dragDeltaProvider: () -> Offset,
     peekReleaseDelta: () -> Offset,
     consumeReleaseDelta: () -> Offset,
@@ -806,7 +1335,7 @@ private fun AnimatedBoardPiece(
     val isPreview = LocalInspectionMode.current
     val density = LocalDensity.current
 
-    // Spring-driven board position (supports 2-tap slide, valid drag settle, and invalid drag snap-back)
+    // Spring-driven board position (supports 2-tap slide, expressive winning glide, drag settle & snap-back)
     val pieceOffset = remember(piece.id) { Animatable(targetOffset, Offset.VectorConverter) }
 
     LaunchedEffect(isDragged, targetOffset) {
@@ -817,12 +1346,17 @@ private fun AnimatedBoardPiece(
             pieceOffset.snapTo(pieceOffset.value + releaseDelta)
         }
         if (pieceOffset.value != targetOffset) {
-            pieceOffset.animateTo(
-                targetValue = targetOffset,
-                animationSpec = spring(
+            val spec: AnimationSpec<Offset> = if (isExpressiveWinningGlide && releaseDelta == Offset.Zero) {
+                tween<Offset>(durationMillis = WIN_GLIDE_DURATION_MS, easing = FastOutSlowInEasing)
+            } else {
+                spring<Offset>(
                     dampingRatio = 0.72f,
                     stiffness = Spring.StiffnessMediumLow,
-                ),
+                )
+            }
+            pieceOffset.animateTo(
+                targetValue = targetOffset,
+                animationSpec = spec,
             )
         }
     }
@@ -889,11 +1423,12 @@ private fun AnimatedBoardPiece(
     )
 
     val selectLiftUpPx = with(density) { 7.dp.toPx() }
-    val dragExtraLiftUpPx = with(density) { 11.dp.toPx() } // 7dp + 11dp = 18dp total upward clearance above thumb
+    val dragExtraLiftUpPx = with(density) { 11.dp.toPx() }
+    val replayLiftUpPx = with(density) { 10.dp.toPx() }
 
     val isSpringMoving = pieceOffset.isRunning
     val zOrder = when {
-        isDragged -> 6f
+        isDragged || isReplaying -> 6f
         isSelected -> 4f
         isSpringMoving -> 3f
         isWinningPiece -> 2f
@@ -914,22 +1449,54 @@ private fun AnimatedBoardPiece(
             .graphicsLayer {
                 val activeDelta = if (isDragged) dragDeltaProvider() else peekReleaseDelta()
                 val readyBreath = 1f + 0.032f * readyHeartbeatProvider()
-                val combinedScale = entryScale.value * stateScaleState.value * readyBreath
+
+                val replayOffsetX: Float
+                val replayOffsetY: Float
+                val replayScaleMult: Float
+                val replayAlphaMult: Float
+
+                if (isReplaying) {
+                    if (isReplayMovement) {
+                        val remaining = 1f - replayMoveProgressProvider()
+                        replayOffsetX = replayOriginDelta.x * remaining
+                        replayOffsetY = replayOriginDelta.y * remaining - replayLiftUpPx * replayLiftProvider()
+                        replayScaleMult = replayScaleProvider()
+                        replayAlphaMult = 1f
+                    } else {
+                        replayOffsetX = 0f
+                        replayOffsetY = 0f
+                        replayScaleMult = replayScaleProvider()
+                        replayAlphaMult = replayPlacementAlphaProvider()
+                    }
+                } else {
+                    replayOffsetX = 0f
+                    replayOffsetY = 0f
+                    replayScaleMult = 1f
+                    replayAlphaMult = 1f
+                }
+
+                val combinedScale = entryScale.value * stateScaleState.value * readyBreath * replayScaleMult
                 scaleX = combinedScale
                 scaleY = combinedScale
-                translationX = activeDelta.x
-                translationY = activeDelta.y -
+                translationX = activeDelta.x + replayOffsetX
+                translationY = activeDelta.y + replayOffsetY -
                     (selectLiftUpPx * liftFractionState.value) -
                     (dragExtraLiftUpPx * dragLiftFractionState.value)
-                alpha = entryAlpha.value * dimAlphaState.value
+                alpha = entryAlpha.value * dimAlphaState.value * replayAlphaMult
             },
         contentAlignment = Alignment.Center,
     ) {
         PieceView(
             player = piece.player,
-            liftProvider = { liftFractionState.value },
+            liftProvider = {
+                if (isReplaying && isReplayMovement) {
+                    replayLiftProvider()
+                } else {
+                    liftFractionState.value
+                }
+            },
             readyPulseProvider = readyHeartbeatProvider,
-            isHighlighted = isSelected || isDragged || isWinningPiece,
+            isHighlighted = isSelected || isDragged || isWinningPiece || isReplaying,
             strokeWidthFraction = 0.20f,
             showDepth = true,
             modifier = Modifier.fillMaxSize(0.76f),
@@ -942,13 +1509,14 @@ private fun WinBeamOverlay(
     winner: Player,
     winningCenters: List<Offset>,
     cellSizePx: Float,
+    playKey: Int,
     modifier: Modifier = Modifier,
 ) {
     val isPreview = LocalInspectionMode.current
     val accent = winner.accentColor()
     val highlight = winner.highlightColor()
 
-    val lineProgress = remember(winningCenters) {
+    val lineProgress = remember(winningCenters, playKey) {
         Animatable(if (isPreview) 1f else 0f)
     }
 
@@ -967,9 +1535,9 @@ private fun WinBeamOverlay(
         )
     }
 
-    LaunchedEffect(winningCenters) {
+    LaunchedEffect(winningCenters, playKey) {
         if (!isPreview) {
-            delay(130L)
+            lineProgress.snapTo(0f)
             lineProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),

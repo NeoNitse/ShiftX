@@ -21,6 +21,7 @@ data class LandingPulse(
 data class GameUiState(
     val gameState: GameState = GameState(),
     val pieces: List<UiPiece> = emptyList(),
+    val lastMove: LastMove? = null,
     val lastLanding: LandingPulse? = null,
     val matchConfig: MatchConfig = MatchConfig(),
     val scoreX: Int = 0,

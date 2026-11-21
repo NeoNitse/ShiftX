@@ -11,6 +11,7 @@ import com.sv.shiftxo.presentation.state.GameFeedbackEvent
 import com.sv.shiftxo.presentation.state.GameMode
 import com.sv.shiftxo.presentation.state.GameUiState
 import com.sv.shiftxo.presentation.state.LandingPulse
+import com.sv.shiftxo.presentation.state.LastMove
 import com.sv.shiftxo.presentation.state.MatchConfig
 import com.sv.shiftxo.presentation.state.UiPiece
 import com.sv.shiftxo.presentation.state.toUiPieces
@@ -78,6 +79,7 @@ class GameViewModel(
                     gameMode = config.mode.toDomainMode(),
                 ),
                 pieces = emptyList(),
+                lastMove = null,
                 lastLanding = null,
                 matchConfig = config,
                 scoreX = 0,
@@ -190,9 +192,22 @@ class GameViewModel(
                 scoreO = newScoreO,
             )
 
+            val recordedLastMove = syncResult.movedPieceId?.let { pieceId ->
+                syncResult.landingPulse?.let { landing ->
+                    LastMove(
+                        pieceId = pieceId,
+                        fromIndex = syncResult.fromIndex,
+                        toIndex = landing.cellIndex,
+                        player = landing.player,
+                        isWinningMove = newWinner != null,
+                    )
+                }
+            }
+
             current.copy(
                 gameState = updatedGameState,
                 pieces = syncResult.pieces,
+                lastMove = recordedLastMove ?: current.lastMove,
                 lastLanding = syncResult.landingPulse ?: current.lastLanding,
                 scoreX = newScoreX,
                 scoreO = newScoreO,
@@ -228,6 +243,7 @@ class GameViewModel(
                     gameMode = current.matchConfig.mode.toDomainMode(),
                 ),
                 pieces = emptyList(),
+                lastMove = null,
                 lastLanding = null,
                 startingPlayer = nextStarter,
                 isCpuThinking = false,
@@ -247,6 +263,7 @@ class GameViewModel(
                     gameMode = current.matchConfig.mode.toDomainMode(),
                 ),
                 pieces = emptyList(),
+                lastMove = null,
                 lastLanding = null,
                 scoreX = 0,
                 scoreO = 0,
@@ -346,9 +363,20 @@ class GameViewModel(
                 scoreO = newScoreO,
             )
 
+            val recordedLastMove = syncResult.movedPieceId?.let { pieceId ->
+                LastMove(
+                    pieceId = pieceId,
+                    fromIndex = syncResult.fromIndex,
+                    toIndex = landing.cellIndex,
+                    player = landing.player,
+                    isWinningMove = newWinner != null,
+                )
+            }
+
             current.copy(
                 gameState = updatedGameState,
                 pieces = syncResult.pieces,
+                lastMove = recordedLastMove ?: current.lastMove,
                 lastLanding = landing,
                 scoreX = newScoreX,
                 scoreO = newScoreO,
@@ -445,6 +473,8 @@ class GameViewModel(
     private data class PieceSyncResult(
         val pieces: List<UiPiece>,
         val landingPulse: LandingPulse?,
+        val movedPieceId: String? = null,
+        val fromIndex: Int? = null,
     )
 
     private fun syncPieces(
@@ -476,16 +506,16 @@ class GameViewModel(
             val toIndex = addedIndices.first()
             val movedPlayer = updatedBoard[toIndex]
             if (movedPlayer != null) {
-                var moved = false
+                var movedPieceId: String? = null
                 val updated = currentPieces.map { piece ->
-                    if (!moved && piece.cellIndex == fromIndex && piece.player == movedPlayer) {
-                        moved = true
+                    if (movedPieceId == null && piece.cellIndex == fromIndex && piece.player == movedPlayer) {
+                        movedPieceId = piece.id
                         piece.copy(cellIndex = toIndex)
                     } else {
                         piece
                     }
                 }
-                if (moved) {
+                if (movedPieceId != null) {
                     return PieceSyncResult(
                         pieces = updated,
                         landingPulse = LandingPulse(
@@ -495,6 +525,8 @@ class GameViewModel(
                             isDragDrop = isDragDrop,
                             sequence = ++landingCounter,
                         ),
+                        movedPieceId = movedPieceId,
+                        fromIndex = fromIndex,
                     )
                 }
             }
@@ -520,6 +552,8 @@ class GameViewModel(
                         isDragDrop = false,
                         sequence = ++landingCounter,
                     ),
+                    movedPieceId = newPiece.id,
+                    fromIndex = null,
                 )
             }
         }

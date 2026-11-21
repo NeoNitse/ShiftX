@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -85,14 +85,20 @@ import com.sv.shiftxo.presentation.state.GameFeedbackEvent
 import com.sv.shiftxo.presentation.state.GameMode
 import com.sv.shiftxo.presentation.state.GameUiState
 import com.sv.shiftxo.presentation.state.LandingPulse
+import com.sv.shiftxo.presentation.state.LastMove
 import com.sv.shiftxo.presentation.state.MatchConfig
 import com.sv.shiftxo.presentation.state.MatchSeries
 import com.sv.shiftxo.presentation.state.displayLabel
 import com.sv.shiftxo.presentation.state.shortTag
 import com.sv.shiftxo.presentation.state.toUiPieces
+import com.sv.shiftxo.presentation.ui.components.BoardChoreographyCallbacks
 import com.sv.shiftxo.presentation.ui.components.BoardGrid
 import com.sv.shiftxo.presentation.ui.components.PieceView
 import com.sv.shiftxo.presentation.ui.components.ScoreHeader
+import com.sv.shiftxo.presentation.ui.components.ShiftActionButton
+import com.sv.shiftxo.presentation.ui.components.ShiftCircleIconButton
+import com.sv.shiftxo.presentation.ui.components.ShiftPlayIcon
+import com.sv.shiftxo.presentation.ui.components.ShiftReplayIcon
 import com.sv.shiftxo.presentation.ui.shaders.AmbientMeshBackground
 import com.sv.shiftxo.presentation.ui.theme.CardTopRim
 import com.sv.shiftxo.presentation.ui.theme.CellWellTop
@@ -109,13 +115,15 @@ import com.sv.shiftxo.presentation.ui.theme.TextScoreInactive
 import com.sv.shiftxo.presentation.ui.theme.TextSecondary
 import com.sv.shiftxo.presentation.ui.theme.accentColor
 import com.sv.shiftxo.presentation.ui.theme.containerColor
-import com.sv.shiftxo.presentation.ui.theme.onAccentColor
 import com.sv.shiftxo.presentation.viewmodel.GameViewModel
+import kotlinx.coroutines.delay
 
 private val FloatingStatusHeight = 48.dp
 private val StatusToBoardSpacing = 8.dp
 private val ErgonomicBoardTopBias = 14.dp
 private val BottomZoneHeight = 64.dp
+private const val SERIES_OVERLAY_INITIAL_DELAY_MS = 1200L
+private const val SERIES_OVERLAY_POST_REPLAY_DELAY_MS = 900L
 
 @Composable
 fun GameScreen(
@@ -195,6 +203,22 @@ fun GameScreen(
         onResetScores = viewModel::onResetScores,
         onToggleSound = viewModel::onToggleSound,
         onNavigateHome = onNavigateHome,
+        onReplayPickupFeedback = {
+            soundEngine?.playPickUp()
+            hapticEngine?.onPickUp()
+        },
+        onReplayLandFeedback = { isMove ->
+            if (isMove) {
+                soundEngine?.playMove(4)
+            } else {
+                soundEngine?.playPlace(3)
+            }
+            hapticEngine?.onDrop()
+        },
+        onReplayVictoryFeedback = {
+            soundEngine?.playVictory()
+            hapticEngine?.onVictory()
+        },
         modifier = modifier,
     )
 }
@@ -207,11 +231,16 @@ fun GameScreenContent(
     onDragPickup: () -> Unit = {},
     onDragInvalidDrop: () -> Unit = {},
     onPlayAgain: () -> Unit,
-    onRematchSeries: () -> Unit = {},    onResetScores: () -> Unit,
+    onRematchSeries: () -> Unit = {},
+    onResetScores: () -> Unit,
     onToggleSound: () -> Unit,
     onNavigateHome: () -> Unit = {},
+    onReplayPickupFeedback: () -> Unit = {},
+    onReplayLandFeedback: (isMove: Boolean) -> Unit = {},
+    onReplayVictoryFeedback: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val isPreview = LocalInspectionMode.current
     val gameState = uiState.gameState
     val activeAccent = when {
         uiState.seriesWinner != null -> uiState.seriesWinner.accentColor()
@@ -221,6 +250,55 @@ fun GameScreenContent(
     }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showResetScoresDialog by remember { mutableStateOf(false) }
+
+    // Visual replay & delayed series overlay state (purely presentation, cancels on round reset)
+    var replayTrigger by remember { mutableIntStateOf(0) }
+    var isReplayingWinMove by remember { mutableStateOf(false) }
+    var showSeriesOverlay by remember { mutableStateOf(isPreview && uiState.seriesWinner != null) }
+    var returnToSeriesAfterReplay by remember { mutableStateOf(false) }
+    var celebrationReadyCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(gameState.winner, uiState.seriesWinner) {
+        if (gameState.winner == null) {
+            replayTrigger = 0
+            isReplayingWinMove = false
+            returnToSeriesAfterReplay = false
+            celebrationReadyCount = 0
+        }
+        if (uiState.seriesWinner == null) {
+            showSeriesOverlay = false
+            returnToSeriesAfterReplay = false
+        }
+    }
+
+    LaunchedEffect(uiState.seriesWinner, celebrationReadyCount, isReplayingWinMove) {
+        if (uiState.seriesWinner == null || isReplayingWinMove) return@LaunchedEffect
+        if (isPreview) {
+            showSeriesOverlay = true
+            return@LaunchedEffect
+        }
+        if (celebrationReadyCount > 0 && !showSeriesOverlay) {
+            val waitMs = if (returnToSeriesAfterReplay) {
+                SERIES_OVERLAY_POST_REPLAY_DELAY_MS
+            } else {
+                SERIES_OVERLAY_INITIAL_DELAY_MS
+            }
+            delay(waitMs)
+            returnToSeriesAfterReplay = false
+            showSeriesOverlay = true
+        }
+    }
+
+    val startSlowMoReplay: (fromSeriesOverlay: Boolean) -> Unit = { fromSeriesOverlay ->
+        if (!isReplayingWinMove && gameState.winner != null && uiState.lastMove != null) {
+            if (fromSeriesOverlay) {
+                showSeriesOverlay = false
+                returnToSeriesAfterReplay = true
+            }
+            isReplayingWinMove = true
+            replayTrigger++
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         AmbientMeshBackground(
@@ -306,22 +384,35 @@ fun GameScreenContent(
                         BoardGrid(
                             gameState = gameState,
                             pieces = uiState.pieces,
+                            lastMove = uiState.lastMove,
                             lastLanding = uiState.lastLanding,
                             onCellTap = onCellTap,
                             onDragMove = onDragMove,
                             onDragPickup = onDragPickup,
                             onDragInvalidDrop = onDragInvalidDrop,
                             isInputEnabled = uiState.isBoardInputEnabled,
+                            replayTrigger = replayTrigger,
+                            choreographyCallbacks = BoardChoreographyCallbacks(
+                                onCelebrationReady = { celebrationReadyCount++ },
+                                onReplayStarted = { isReplayingWinMove = true },
+                                onReplayPickup = onReplayPickupFeedback,
+                                onReplayLand = onReplayLandFeedback,
+                                onReplayVictory = onReplayVictoryFeedback,
+                                onReplayFinished = { isReplayingWinMove = false },
+                            ),
                             modifier = Modifier.size(boardSize),
                         )
                     }
                 }
 
-                // Reserved fixed-height bottom zone (clean during play, quick Nueva ronda between series rounds)
+                // Reserved fixed-height bottom zone (clean during play, quick Nueva ronda + Repetir jugada on win)
                 BottomActionZone(
                     winner = gameState.winner,
+                    canReplayWinMove = gameState.winner != null && uiState.lastMove != null,
+                    isReplayingWinMove = isReplayingWinMove,
                     isVisible = gameState.isGameOver && uiState.seriesWinner == null,
                     onPlayAgain = onPlayAgain,
+                    onReplayWinMove = { startSlowMoReplay(false) },
                     modifier = Modifier
                         .widthIn(max = 480.dp)
                         .fillMaxWidth(),
@@ -329,9 +420,9 @@ fun GameScreenContent(
             }
         }
 
-        // Series finale overlay (keeps the winning board visible behind translucent dark scrim)
+        // Delayed series finale overlay (waits 1200 ms after winning line so board is appreciated first)
         AnimatedVisibility(
-            visible = uiState.seriesWinner != null,
+            visible = uiState.seriesWinner != null && showSeriesOverlay,
             enter = fadeIn(tween(260)) + scaleIn(initialScale = 0.94f, animationSpec = tween(260)),
             exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)),
             modifier = Modifier.fillMaxSize(),
@@ -343,7 +434,9 @@ fun GameScreenContent(
                 scoreX = uiState.scoreX,
                 scoreO = uiState.scoreO,
                 draws = uiState.draws,
+                canReplayLastMove = uiState.lastMove != null && !isReplayingWinMove,
                 onRematch = onRematchSeries,
+                onReplayLastMove = { startSlowMoReplay(true) },
                 onGoHome = onNavigateHome,
             )
         }
@@ -837,27 +930,23 @@ private fun FloatingPhaseStatus(
     }
 }
 
+private val DrawActionAccent = Color(0xFFA8B9D6)
+
 @Composable
 private fun BottomActionZone(
     winner: Player?,
+    canReplayWinMove: Boolean,
+    isReplayingWinMove: Boolean,
     isVisible: Boolean,
     onPlayAgain: () -> Unit,
+    onReplayWinMove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var lastContainerColor by remember { mutableStateOf(PlayerXColor) }
-    var lastContentColor by remember { mutableStateOf(Player.X.onAccentColor()) }
+    var lastAccentColor by remember { mutableStateOf(PlayerXColor) }
 
     if (isVisible) {
-        if (winner != null) {
-            lastContainerColor = winner.accentColor()
-            lastContentColor = winner.onAccentColor()
-        } else {
-            lastContainerColor = Color(0xFFE6ECF7)
-            lastContentColor = Color(0xFF0E131D)
-        }
+        lastAccentColor = winner?.accentColor() ?: DrawActionAccent
     }
-
-    val buttonShape = RoundedCornerShape(16.dp)
 
     Box(
         modifier = modifier.height(BottomZoneHeight),
@@ -868,31 +957,37 @@ private fun BottomActionZone(
             enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.92f, animationSpec = tween(240)),
             exit = fadeOut(tween(170)) + scaleOut(targetScale = 0.92f, animationSpec = tween(170)),
         ) {
-            Button(
-                onClick = onPlayAgain,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .shadow(
-                        elevation = 12.dp,
-                        shape = buttonShape,
-                        ambientColor = lastContainerColor,
-                        spotColor = lastContainerColor,
-                    ),
-                shape = buttonShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = lastContainerColor,
-                    contentColor = lastContentColor,
-                ),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
+                ShiftActionButton(
                     text = "Nueva ronda",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
+                    accentColor = lastAccentColor,
+                    compact = true,
+                    onClick = onPlayAgain,
+                    icon = { tint ->
+                        ShiftReplayIcon(
+                            tint = tint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
                 )
+
+                if (canReplayWinMove) {
+                    ShiftCircleIconButton(
+                        accentColor = lastAccentColor,
+                        contentDescription = "Repetir jugada",
+                        size = 46.dp,
+                        enabled = !isReplayingWinMove,
+                        onClick = onReplayWinMove,
+                    ) { tint ->
+                        ShiftPlayIcon(
+                            tint = tint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -905,7 +1000,9 @@ private fun SeriesResultOverlay(
     scoreX: Int,
     scoreO: Int,
     draws: Int,
+    canReplayLastMove: Boolean,
     onRematch: () -> Unit,
+    onReplayLastMove: () -> Unit,
     onGoHome: () -> Unit,
 ) {
     val accent = seriesWinner.accentColor()
@@ -1086,39 +1183,59 @@ private fun SeriesResultOverlay(
 
             Spacer(modifier = Modifier.height(22.dp))
 
-            Button(
+            ShiftActionButton(
+                text = "Revancha",
+                accentColor = accent,
+                compact = false,
                 onClick = onRematch,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = accent,
-                    contentColor = seriesWinner.onAccentColor(),
-                ),
-            ) {
-                Text(
-                    text = "Revancha",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                icon = { tint ->
+                    ShiftReplayIcon(
+                        tint = tint,
+                        modifier = Modifier.size(19.dp),
+                    )
+                },
+            )
+
+            if (canReplayLastMove) {
+                Spacer(modifier = Modifier.height(10.dp))
+
+                TextButton(
+                    onClick = onReplayLastMove,
+                    modifier = Modifier.height(40.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        ShiftPlayIcon(
+                            tint = accent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Ver última jugada",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = TextPrimary.copy(alpha = 0.90f),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedButton(
                 onClick = onGoHome,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(15.dp),
+                    .widthIn(min = 196.dp, max = 232.dp)
+                    .height(44.dp),
+                shape = CircleShape,
                 border = BorderStroke(1.dp, SubtleOutline),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = Color.Transparent,
-                    contentColor = TextPrimary,
+                    contentColor = TextSecondary,
                 ),
             ) {
                 Text(
@@ -1428,7 +1545,7 @@ private fun GameScreenCpuThinkingPreview() {
 }
 
 @Preview(
-    name = "3. Victoria de ronda",
+    name = "3. Victoria de ronda (rastro + repetir jugada)",
     showBackground = true,
     backgroundColor = 0xFF0C0E13,
 )
@@ -1445,11 +1562,20 @@ private fun GameScreenVictoryPreview() {
         winner = Player.X,
         winningLine = listOf(0, 4, 8),
     )
+    val pieces = gameState.toUiPieces()
+    val winningPiece = pieces.first { it.cellIndex == 8 }
     ShiftXOTheme {
         GameScreenContent(
             uiState = GameUiState(
                 gameState = gameState,
-                pieces = gameState.toUiPieces(),
+                pieces = pieces,
+                lastMove = LastMove(
+                    pieceId = winningPiece.id,
+                    fromIndex = 5,
+                    toIndex = 8,
+                    player = Player.X,
+                    isWinningMove = true,
+                ),
                 matchConfig = MatchConfig(
                     mode = GameMode.LOCAL_TWO_PLAYERS,
                     series = MatchSeries.BEST_OF_5,
@@ -1527,11 +1653,20 @@ private fun GameScreenSeriesFinalePreview() {
         winner = Player.X,
         winningLine = listOf(0, 4, 8),
     )
+    val pieces = gameState.toUiPieces()
+    val winningPiece = pieces.first { it.cellIndex == 8 }
     ShiftXOTheme {
         GameScreenContent(
             uiState = GameUiState(
                 gameState = gameState,
-                pieces = gameState.toUiPieces(),
+                pieces = pieces,
+                lastMove = LastMove(
+                    pieceId = winningPiece.id,
+                    fromIndex = 5,
+                    toIndex = 8,
+                    player = Player.X,
+                    isWinningMove = true,
+                ),
                 matchConfig = MatchConfig(
                     mode = GameMode.VS_CPU,
                     cpuDifficulty = CpuDifficulty.HARD,

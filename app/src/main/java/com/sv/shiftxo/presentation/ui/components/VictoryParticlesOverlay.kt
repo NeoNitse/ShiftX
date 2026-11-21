@@ -44,6 +44,7 @@ fun VictoryParticlesOverlay(
     winningCenters: List<Offset>,
     cellSizePx: Float,
     modifier: Modifier = Modifier,
+    playKey: Int = 0,
 ) {
     if (winningCenters.size < 3) return
 
@@ -103,14 +104,14 @@ fun VictoryParticlesOverlay(
     }
 
     // State read strictly inside Canvas onDraw (zero recompositions per frame at 120 FPS)
-    val elapsedSecState = remember(winner, winningCenters) {
+    val elapsedSecState = remember(winner, winningCenters, playKey) {
         mutableFloatStateOf(if (isPreview) 0.30f else 0f)
     }
 
-    LaunchedEffect(winner, winningCenters) {
+    LaunchedEffect(winner, winningCenters, playKey) {
         if (isPreview) return@LaunchedEffect
         elapsedSecState.floatValue = 0f
-        delay(160L)
+        delay(45L)
         val startNanos = withFrameNanos { it }
         while (isActive) {
             val frameSec = withFrameNanos { now ->
