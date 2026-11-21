@@ -69,6 +69,12 @@ private fun ShiftXOApp(viewModel: GameViewModel) {
                 HomeScreen(
                     initialConfig = uiState.matchConfig,
                     playerStats = uiState.playerStats,
+                    todayDateKey = uiState.todayDateKey,
+                    todayPuzzleNumber = uiState.todayPuzzleNumber,
+                    onDailyChallengeClick = {
+                        viewModel.startDailyChallenge()
+                        destination = ShiftXODestination.GAME
+                    },
                     onResetStats = viewModel::onResetStats,
                     onPlayClick = { config ->
                         viewModel.startNewMatch(config)

@@ -47,7 +47,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
@@ -93,6 +95,9 @@ fun HomeScreen(
     onPlayClick: (MatchConfig) -> Unit,
     modifier: Modifier = Modifier,
     playerStats: PlayerStats = PlayerStats(),
+    todayDateKey: String = "",
+    todayPuzzleNumber: Int = 1,
+    onDailyChallengeClick: () -> Unit = {},
     onResetStats: () -> Unit = {},
 ) {
     var selectedMode by remember(initialConfig) { mutableStateOf(initialConfig.mode) }
@@ -101,6 +106,8 @@ fun HomeScreen(
     var showHowToPlayDialog by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
 
+    val isDailyCompletedToday = todayDateKey.isNotEmpty() &&
+        playerStats.lastCompletedDailyDate == todayDateKey
     val activeAccent = if (selectedMode == GameMode.VS_CPU) PlayerXColor else PlayerOColor
     val animatedCtaAccent by animateColorAsState(
         targetValue = activeAccent,
@@ -146,11 +153,20 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
                     HomeBrandHero(currentCpuStreak = playerStats.currentCpuStreak)
 
-                    Spacer(modifier = Modifier.height(34.dp))
+                    Spacer(modifier = Modifier.height(22.dp))
+
+                    DailyChallengeCard(
+                        puzzleNumber = todayPuzzleNumber,
+                        dailyCurrentStreak = playerStats.dailyCurrentStreak,
+                        isCompletedToday = isDailyCompletedToday,
+                        onClick = onDailyChallengeClick,
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     // Primary Mode Selector
                     Row(
@@ -193,7 +209,7 @@ fun HomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 22.dp),
+                                .padding(top = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SelectorLabel(text = "Dificultad")
@@ -208,7 +224,7 @@ fun HomeScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(22.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
 
                     // Match Series Format Selector
                     Column(
@@ -226,7 +242,7 @@ fun HomeScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
                 }
 
                 // Centered floating glass capsule CTA in natural thumb zone
@@ -645,6 +661,174 @@ private fun HomeBrandHero(
 }
 
 @Composable
+private fun DailyChallengeCard(
+    puzzleNumber: Int,
+    dailyCurrentStreak: Int,
+    isCompletedToday: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(20.dp)
+    val accent = if (isCompletedToday) PlayerOColor else PlayerXColor
+    val container = if (isCompletedToday) PlayerOContainer else PlayerXContainer
+
+    val subtitle = buildString {
+        append("Gana en 2 jugadas")
+        if (dailyCurrentStreak > 0) {
+            append(" · Racha: ${dailyCurrentStreak}d")
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        container.copy(alpha = if (isCompletedToday) 0.56f else 0.62f),
+                        SurfaceElevatedBottom.copy(alpha = 0.88f),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.2.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.72f),
+                        SubtleOutline.copy(alpha = 0.85f),
+                    ),
+                ),
+                shape = cardShape,
+            )
+            .semantics {
+                contentDescription = if (isCompletedToday) {
+                    "Reto Diario $puzzleNumber completado"
+                } else {
+                    "Jugar Reto Diario $puzzleNumber"
+                }
+            }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(container.copy(alpha = 0.92f))
+                .border(1.dp, accent.copy(alpha = 0.68f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            DailySparkIcon(
+                tint = accent,
+                completed = isCompletedToday,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = "Reto Diario #$puzzleNumber",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = TextHudBright,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(container.copy(alpha = 0.95f))
+                .border(1.dp, accent.copy(alpha = 0.78f), CircleShape)
+                .padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (!isCompletedToday) {
+                ShiftPlayIcon(
+                    tint = accent,
+                    modifier = Modifier.size(11.dp),
+                )
+            }
+            Text(
+                text = if (isCompletedToday) "Completado ✓" else "Jugar",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = if (isCompletedToday) accent else Color.White,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DailySparkIcon(
+    tint: Color,
+    completed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokePx = 1.9.dp.toPx()
+
+        if (completed) {
+            val checkPath = Path().apply {
+                moveTo(w * 0.18f, h * 0.54f)
+                lineTo(w * 0.41f, h * 0.76f)
+                lineTo(w * 0.84f, h * 0.26f)
+            }
+            drawPath(
+                path = checkPath,
+                color = tint,
+                style = Stroke(
+                    width = strokePx * 1.15f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+        } else {
+            val boltPath = Path().apply {
+                moveTo(w * 0.56f, h * 0.08f)
+                lineTo(w * 0.22f, h * 0.55f)
+                lineTo(w * 0.50f, h * 0.55f)
+                lineTo(w * 0.42f, h * 0.92f)
+                lineTo(w * 0.78f, h * 0.44f)
+                lineTo(w * 0.50f, h * 0.44f)
+                close()
+            }
+            drawPath(
+                path = boltPath,
+                color = tint,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ModeCard(
     title: String,
     subtitle: String,
@@ -898,7 +1082,7 @@ private fun DualPlayersIcon(
 }
 
 @Preview(
-    name = "1. Home — Contra CPU (Mejor de 3)",
+    name = "1. Home — Contra CPU (Reto Diario pendiente)",
     showBackground = true,
     backgroundColor = 0xFF0C0E13,
 )
@@ -916,14 +1100,19 @@ private fun HomeScreenVsCpuPreview() {
                 cpuWinsMedium = 2,
                 currentCpuStreak = 3,
                 bestCpuStreak = 5,
+                dailyCurrentStreak = 3,
+                dailyBestStreak = 7,
+                totalDailiesCompleted = 10,
             ),
+            todayDateKey = "2026-04-12",
+            todayPuzzleNumber = 102,
             onPlayClick = {},
         )
     }
 }
 
 @Preview(
-    name = "2. Home — 2 Jugadores (Libre)",
+    name = "2. Home — 2 Jugadores (Reto Diario completado)",
     showBackground = true,
     backgroundColor = 0xFF0C0E13,
 )
@@ -935,6 +1124,14 @@ private fun HomeScreenLocalPvpPreview() {
                 mode = GameMode.LOCAL_TWO_PLAYERS,
                 series = MatchSeries.FREE,
             ),
+            playerStats = PlayerStats(
+                lastCompletedDailyDate = "2026-04-12",
+                dailyCurrentStreak = 4,
+                dailyBestStreak = 4,
+                totalDailiesCompleted = 4,
+            ),
+            todayDateKey = "2026-04-12",
+            todayPuzzleNumber = 102,
             onPlayClick = {},
         )
     }

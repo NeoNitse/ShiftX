@@ -1,9 +1,16 @@
 package com.sv.shiftxo.presentation.state
 
 import com.sv.shiftxo.data.local.PlayerStats
+import com.sv.shiftxo.domain.model.DailyPuzzle
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
+
+enum class DailyChallengeStatus {
+    IN_PROGRESS,
+    SOLVED,
+    FAILED,
+}
 
 data class UiPiece(
     val id: String,
@@ -37,6 +44,13 @@ data class GameUiState(
     val completedRounds: Int = 0,
     val playerStats: PlayerStats = PlayerStats(),
     val hasLoadedPreferences: Boolean = false,
+    val isDailyChallengeMode: Boolean = false,
+    val dailyPuzzle: DailyPuzzle? = null,
+    val dailyMovesUsed: Int = 0,
+    val dailyAttempts: Int = 1,
+    val dailyStatus: DailyChallengeStatus = DailyChallengeStatus.IN_PROGRESS,
+    val todayDateKey: String = "",
+    val todayPuzzleNumber: Int = 1,
 ) {
     val remainingPiecesX: Int
         get() = (GameState.MAX_PIECES_PER_PLAYER - gameState.piecesCountFor(Player.X))
@@ -49,19 +63,32 @@ data class GameUiState(
     val isMovementSelectionActive: Boolean
         get() = gameState.phase == GamePhase.MOVEMENT &&
             gameState.selectedCellIndex != null &&
-            !gameState.isGameOver
+            !gameState.isGameOver &&
+            (!isDailyChallengeMode || dailyStatus == DailyChallengeStatus.IN_PROGRESS)
 
     val showOnboardingHints: Boolean
         get() = completedRounds == 0
 
+    val dailyMovesRemaining: Int
+        get() = ((dailyPuzzle?.maxPlayerMoves ?: DailyPuzzle.DEFAULT_MAX_MOVES) - dailyMovesUsed)
+            .coerceAtLeast(0)
+
+    val isTodayDailyCompleted: Boolean
+        get() = todayDateKey.isNotEmpty() && playerStats.lastCompletedDailyDate == todayDateKey
+
     val isCpuTurn: Boolean
-        get() = matchConfig.mode == GameMode.VS_CPU &&
+        get() = (isDailyChallengeMode || matchConfig.mode == GameMode.VS_CPU) &&
             gameState.currentPlayer == Player.O &&
             !gameState.isGameOver &&
-            seriesWinner == null
+            seriesWinner == null &&
+            (!isDailyChallengeMode || dailyStatus == DailyChallengeStatus.IN_PROGRESS)
 
     val isBoardInputEnabled: Boolean
-        get() = !isCpuThinking && !isCpuTurn && !gameState.isGameOver && seriesWinner == null
+        get() = !isCpuThinking &&
+            !isCpuTurn &&
+            !gameState.isGameOver &&
+            seriesWinner == null &&
+            (!isDailyChallengeMode || dailyStatus == DailyChallengeStatus.IN_PROGRESS)
 }
 
 fun GameState.toUiPieces(roundId: Int = 0): List<UiPiece> {

@@ -19,6 +19,10 @@ data class PlayerStats(
     val localRoundsPlayed: Int = 0,
     val currentCpuStreak: Int = 0,
     val bestCpuStreak: Int = 0,
+    val lastCompletedDailyDate: String? = null,
+    val dailyCurrentStreak: Int = 0,
+    val dailyBestStreak: Int = 0,
+    val totalDailiesCompleted: Int = 0,
 ) {
     val totalCpuWins: Int
         get() = cpuWinsEasy + cpuWinsMedium + cpuWinsHard + cpuWinsMaster

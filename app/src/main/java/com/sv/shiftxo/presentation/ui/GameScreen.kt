@@ -74,13 +74,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sv.shiftxo.data.local.PlayerStats
 import com.sv.shiftxo.domain.model.CpuDifficulty
+import com.sv.shiftxo.domain.model.DailyPuzzle
 import com.sv.shiftxo.domain.model.DrawReason
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.presentation.feedback.ShiftHapticEngine
 import com.sv.shiftxo.presentation.feedback.ShiftSoundEngine
+import com.sv.shiftxo.presentation.state.DailyChallengeStatus
 import com.sv.shiftxo.presentation.state.GameFeedbackEvent
 import com.sv.shiftxo.presentation.state.GameMode
 import com.sv.shiftxo.presentation.state.GameUiState
@@ -105,7 +108,9 @@ import com.sv.shiftxo.presentation.ui.shaders.AmbientMeshBackground
 import com.sv.shiftxo.presentation.ui.theme.CardTopRim
 import com.sv.shiftxo.presentation.ui.theme.CellWellTop
 import com.sv.shiftxo.presentation.ui.theme.PlayerOColor
+import com.sv.shiftxo.presentation.ui.theme.PlayerOContainer
 import com.sv.shiftxo.presentation.ui.theme.PlayerXColor
+import com.sv.shiftxo.presentation.ui.theme.PlayerXContainer
 import com.sv.shiftxo.presentation.ui.theme.ShiftXOTheme
 import com.sv.shiftxo.presentation.ui.theme.SubtleOutline
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevated
@@ -126,6 +131,7 @@ private val StatusToBoardSpacing = 8.dp
 private val ErgonomicBoardTopBias = 14.dp
 private val BottomZoneHeight = 64.dp
 private const val SERIES_OVERLAY_INITIAL_DELAY_MS = 1200L
+private const val DAILY_OVERLAY_INITIAL_DELAY_MS = 1100L
 private const val SERIES_OVERLAY_POST_REPLAY_DELAY_MS = 900L
 
 @Composable
@@ -207,6 +213,7 @@ fun GameScreen(
         onDragPickup = viewModel::onDragPickup,
         onDragInvalidDrop = viewModel::onDragInvalidDrop,
         onPlayAgain = viewModel::onPlayAgain,
+        onRetryDaily = viewModel::retryDailyChallenge,
         onRematchSeries = viewModel::onRematchSeries,
         onChangeDifficultyAndRematch = viewModel::startSeriesWithDifficulty,
         onResetScores = viewModel::onResetScores,
@@ -245,6 +252,7 @@ fun GameScreenContent(
     onDragPickup: () -> Unit = {},
     onDragInvalidDrop: () -> Unit = {},
     onPlayAgain: () -> Unit,
+    onRetryDaily: () -> Unit = {},
     onRematchSeries: () -> Unit = {},
     onChangeDifficultyAndRematch: (CpuDifficulty) -> Unit = {},
     onResetScores: () -> Unit,
@@ -257,7 +265,11 @@ fun GameScreenContent(
 ) {
     val isPreview = LocalInspectionMode.current
     val gameState = uiState.gameState
+    val isDailyMode = uiState.isDailyChallengeMode
+    val dailyPuzzleNumber = uiState.dailyPuzzle?.puzzleNumber ?: uiState.todayPuzzleNumber
     val activeAccent = when {
+        isDailyMode && uiState.dailyStatus == DailyChallengeStatus.FAILED -> PlayerOColor
+        isDailyMode && uiState.dailyStatus == DailyChallengeStatus.SOLVED -> PlayerXColor
         uiState.seriesWinner != null -> uiState.seriesWinner.accentColor()
         gameState.winner != null -> gameState.winner.accentColor()
         gameState.isDraw -> Color(0xFF7D92B6)
@@ -266,23 +278,34 @@ fun GameScreenContent(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showResetScoresDialog by remember { mutableStateOf(false) }
 
-    // Visual replay & delayed series overlay state (purely presentation, cancels on round reset)
+    // Visual replay & delayed overlay state (purely presentation, cancels on round reset)
     var replayTrigger by remember { mutableIntStateOf(0) }
     var isReplayingWinMove by remember { mutableStateOf(false) }
     var showSeriesOverlay by remember { mutableStateOf(isPreview && uiState.seriesWinner != null) }
     var returnToSeriesAfterReplay by remember { mutableStateOf(false) }
+    var showDailySolvedOverlay by remember {
+        mutableStateOf(
+            isPreview && isDailyMode && uiState.dailyStatus == DailyChallengeStatus.SOLVED,
+        )
+    }
+    var returnToDailyOverlayAfterReplay by remember { mutableStateOf(false) }
     var celebrationReadyCount by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(gameState.winner, uiState.seriesWinner) {
+    LaunchedEffect(gameState.winner, uiState.seriesWinner, isDailyMode, uiState.dailyStatus) {
         if (gameState.winner == null) {
             replayTrigger = 0
             isReplayingWinMove = false
             returnToSeriesAfterReplay = false
+            returnToDailyOverlayAfterReplay = false
             celebrationReadyCount = 0
         }
         if (uiState.seriesWinner == null) {
             showSeriesOverlay = false
             returnToSeriesAfterReplay = false
+        }
+        if (!isDailyMode || uiState.dailyStatus != DailyChallengeStatus.SOLVED) {
+            showDailySolvedOverlay = false
+            returnToDailyOverlayAfterReplay = false
         }
     }
 
@@ -304,16 +327,41 @@ fun GameScreenContent(
         }
     }
 
-    val startSlowMoReplay: (fromSeriesOverlay: Boolean) -> Unit = { fromSeriesOverlay ->
-        if (!isReplayingWinMove && gameState.winner != null && uiState.lastMove != null) {
-            if (fromSeriesOverlay) {
-                showSeriesOverlay = false
-                returnToSeriesAfterReplay = true
+    LaunchedEffect(isDailyMode, uiState.dailyStatus, celebrationReadyCount, isReplayingWinMove) {
+        if (!isDailyMode || uiState.dailyStatus != DailyChallengeStatus.SOLVED || isReplayingWinMove) {
+            return@LaunchedEffect
+        }
+        if (isPreview) {
+            showDailySolvedOverlay = true
+            return@LaunchedEffect
+        }
+        if (celebrationReadyCount > 0 && !showDailySolvedOverlay) {
+            val waitMs = if (returnToDailyOverlayAfterReplay) {
+                SERIES_OVERLAY_POST_REPLAY_DELAY_MS
+            } else {
+                DAILY_OVERLAY_INITIAL_DELAY_MS
             }
-            isReplayingWinMove = true
-            replayTrigger++
+            delay(waitMs)
+            returnToDailyOverlayAfterReplay = false
+            showDailySolvedOverlay = true
         }
     }
+
+    val startSlowMoReplay: (fromSeriesOverlay: Boolean, fromDailyOverlay: Boolean) -> Unit =
+        { fromSeriesOverlay, fromDailyOverlay ->
+            if (!isReplayingWinMove && gameState.winner != null && uiState.lastMove != null) {
+                if (fromSeriesOverlay) {
+                    showSeriesOverlay = false
+                    returnToSeriesAfterReplay = true
+                }
+                if (fromDailyOverlay) {
+                    showDailySolvedOverlay = false
+                    returnToDailyOverlayAfterReplay = true
+                }
+                isReplayingWinMove = true
+                replayTrigger++
+            }
+        }
 
     Box(modifier = modifier.fillMaxSize()) {
         AmbientMeshBackground(
@@ -332,7 +380,7 @@ fun GameScreenContent(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Compact top chrome: back + identity/mode tag + sound & settings + single score pill
+                // Compact top chrome: back + identity/mode tag + sound & settings + single HUD pill
                 Column(
                     modifier = Modifier
                         .widthIn(max = 480.dp)
@@ -341,25 +389,37 @@ fun GameScreenContent(
                 ) {
                     TopBrandHeader(
                         matchConfig = uiState.matchConfig,
+                        isDailyChallengeMode = isDailyMode,
+                        dailyPuzzleNumber = dailyPuzzleNumber,
                         isSoundEnabled = uiState.isSoundEnabled,
                         onNavigateHome = onNavigateHome,
                         onToggleSound = onToggleSound,
                         onOpenSettings = { showSettingsSheet = true },
                     )
 
-                    ScoreHeader(
-                        scoreX = uiState.scoreX,
-                        scoreO = uiState.scoreO,
-                        draws = uiState.draws,
-                        currentPlayer = gameState.currentPlayer,
-                        phase = gameState.phase,
-                        winner = gameState.winner,
-                        isDraw = gameState.isDraw,
-                        remainingPiecesX = uiState.remainingPiecesX,
-                        remainingPiecesO = uiState.remainingPiecesO,
-                        matchConfig = uiState.matchConfig,
-                        isCpuThinking = uiState.isCpuThinking,
-                    )
+                    if (isDailyMode) {
+                        DailyChallengeHudPill(
+                            movesRemaining = uiState.dailyMovesRemaining,
+                            maxMoves = uiState.dailyPuzzle?.maxPlayerMoves ?: DailyPuzzle.DEFAULT_MAX_MOVES,
+                            attempts = uiState.dailyAttempts,
+                            status = uiState.dailyStatus,
+                            isCpuThinking = uiState.isCpuThinking,
+                        )
+                    } else {
+                        ScoreHeader(
+                            scoreX = uiState.scoreX,
+                            scoreO = uiState.scoreO,
+                            draws = uiState.draws,
+                            currentPlayer = gameState.currentPlayer,
+                            phase = gameState.phase,
+                            winner = gameState.winner,
+                            isDraw = gameState.isDraw,
+                            remainingPiecesX = uiState.remainingPiecesX,
+                            remainingPiecesO = uiState.remainingPiecesO,
+                            matchConfig = uiState.matchConfig,
+                            isCpuThinking = uiState.isCpuThinking,
+                        )
+                    }
                 }
 
                 // Protagonist 3x3 board gently lowered into natural thumb reach
@@ -386,6 +446,8 @@ fun GameScreenContent(
                         FloatingPhaseStatus(
                             gameState = gameState,
                             matchConfig = uiState.matchConfig,
+                            isDailyChallengeMode = isDailyMode,
+                            dailyStatus = uiState.dailyStatus,
                             isCpuThinking = uiState.isCpuThinking,
                             activeRemainingPieces = if (gameState.currentPlayer == Player.X) {
                                 uiState.remainingPiecesX
@@ -397,11 +459,14 @@ fun GameScreenContent(
                         )
 
                         val isCpuTurnOrThinking = (
-                            uiState.matchConfig.mode == GameMode.VS_CPU &&
+                            (isDailyMode || uiState.matchConfig.mode == GameMode.VS_CPU) &&
                                 gameState.currentPlayer == Player.O
                             ) || uiState.isCpuThinking
-                        val isCpuDefeat = uiState.matchConfig.mode == GameMode.VS_CPU &&
-                            gameState.winner == Player.O
+                        val isCpuDefeat = if (isDailyMode) {
+                            uiState.dailyStatus == DailyChallengeStatus.FAILED
+                        } else {
+                            uiState.matchConfig.mode == GameMode.VS_CPU && gameState.winner == Player.O
+                        }
 
                         BoardGrid(
                             gameState = gameState,
@@ -413,8 +478,13 @@ fun GameScreenContent(
                             onDragPickup = onDragPickup,
                             onDragInvalidDrop = onDragInvalidDrop,
                             isInputEnabled = uiState.isBoardInputEnabled,
-                            showValidMoveHints = !isCpuTurnOrThinking,
-                            showVictoryParticles = !isCpuDefeat,
+                            showValidMoveHints = !isCpuTurnOrThinking &&
+                                (!isDailyMode || uiState.dailyStatus == DailyChallengeStatus.IN_PROGRESS),
+                            showVictoryParticles = if (isDailyMode) {
+                                uiState.dailyStatus == DailyChallengeStatus.SOLVED
+                            } else {
+                                !isCpuDefeat
+                            },
                             replayTrigger = replayTrigger,
                             choreographyCallbacks = BoardChoreographyCallbacks(
                                 onCelebrationReady = { celebrationReadyCount++ },
@@ -429,24 +499,34 @@ fun GameScreenContent(
                     }
                 }
 
-                // Reserved fixed-height bottom zone (clean during play, quick Nueva ronda + Repetir on win)
-                BottomActionZone(
-                    winner = gameState.winner,
-                    canReplayWinMove = gameState.winner != null && uiState.lastMove != null,
-                    isReplayingWinMove = isReplayingWinMove,
-                    isVisible = gameState.isGameOver && uiState.seriesWinner == null,
-                    onPlayAgain = onPlayAgain,
-                    onReplayWinMove = { startSlowMoReplay(false) },
-                    modifier = Modifier
-                        .widthIn(max = 480.dp)
-                        .fillMaxWidth(),
-                )
+                // Reserved fixed-height bottom zone
+                if (isDailyMode) {
+                    DailyBottomActionZone(
+                        isVisible = uiState.dailyStatus == DailyChallengeStatus.FAILED,
+                        onRetryDaily = onRetryDaily,
+                        modifier = Modifier
+                            .widthIn(max = 480.dp)
+                            .fillMaxWidth(),
+                    )
+                } else {
+                    BottomActionZone(
+                        winner = gameState.winner,
+                        canReplayWinMove = gameState.winner != null && uiState.lastMove != null,
+                        isReplayingWinMove = isReplayingWinMove,
+                        isVisible = gameState.isGameOver && uiState.seriesWinner == null,
+                        onPlayAgain = onPlayAgain,
+                        onReplayWinMove = { startSlowMoReplay(false, false) },
+                        modifier = Modifier
+                            .widthIn(max = 480.dp)
+                            .fillMaxWidth(),
+                    )
+                }
             }
         }
 
         // Delayed series finale overlay (waits 1200 ms after winning line so board is appreciated first)
         AnimatedVisibility(
-            visible = uiState.seriesWinner != null && showSeriesOverlay,
+            visible = !isDailyMode && uiState.seriesWinner != null && showSeriesOverlay,
             enter = fadeIn(tween(260)) + scaleIn(initialScale = 0.94f, animationSpec = tween(260)),
             exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)),
             modifier = Modifier.fillMaxSize(),
@@ -463,13 +543,32 @@ fun GameScreenContent(
                 canReplayLastMove = uiState.lastMove != null && !isReplayingWinMove,
                 onRematch = onRematchSeries,
                 onChangeDifficultyAndRematch = onChangeDifficultyAndRematch,
-                onReplayLastMove = { startSlowMoReplay(true) },
+                onReplayLastMove = { startSlowMoReplay(true, false) },
+                onGoHome = onNavigateHome,
+            )
+        }
+
+        // Delayed Daily Challenge solved overlay
+        AnimatedVisibility(
+            visible = isDailyMode && uiState.dailyStatus == DailyChallengeStatus.SOLVED && showDailySolvedOverlay,
+            enter = fadeIn(tween(260)) + scaleIn(initialScale = 0.94f, animationSpec = tween(260)),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            DailyChallengeSolvedOverlay(
+                puzzleNumber = dailyPuzzleNumber,
+                attempts = uiState.dailyAttempts,
+                dailyCurrentStreak = uiState.playerStats.dailyCurrentStreak.coerceAtLeast(1),
+                canReplayLastMove = uiState.lastMove != null && !isReplayingWinMove,
+                onReplayLastMove = { startSlowMoReplay(false, true) },
+                onPracticeAgain = onRetryDaily,
                 onGoHome = onNavigateHome,
             )
         }
 
         if (showSettingsSheet) {
             SettingsBottomSheet(
+                isDailyChallengeMode = isDailyMode,
                 onDismiss = { showSettingsSheet = false },
                 onNavigateHome = {
                     showSettingsSheet = false
@@ -477,7 +576,11 @@ fun GameScreenContent(
                 },
                 onResetRound = {
                     showSettingsSheet = false
-                    onPlayAgain()
+                    if (isDailyMode) {
+                        onRetryDaily()
+                    } else {
+                        onPlayAgain()
+                    }
                 },
                 onRequestResetScores = {
                     showSettingsSheet = false
@@ -505,6 +608,8 @@ fun GameScreenContent(
 @Composable
 private fun TopBrandHeader(
     matchConfig: MatchConfig,
+    isDailyChallengeMode: Boolean,
+    dailyPuzzleNumber: Int,
     isSoundEnabled: Boolean,
     onNavigateHome: () -> Unit,
     onToggleSound: () -> Unit,
@@ -517,12 +622,16 @@ private fun TopBrandHeader(
         letterSpacing = (-0.4).sp,
     )
 
-    val modeTag = buildString {
-        when (matchConfig.mode) {
-            GameMode.VS_CPU -> append("CPU · ${matchConfig.cpuDifficulty.displayLabel()}")
-            GameMode.LOCAL_TWO_PLAYERS -> append("2 Jugadores")
+    val modeTag = if (isDailyChallengeMode) {
+        "Gana en 2 movimientos"
+    } else {
+        buildString {
+            when (matchConfig.mode) {
+                GameMode.VS_CPU -> append("CPU · ${matchConfig.cpuDifficulty.displayLabel()}")
+                GameMode.LOCAL_TWO_PLAYERS -> append("2 Jugadores")
+            }
+            append(" · ${matchConfig.series.hudLabel()}")
         }
-        append(" · ${matchConfig.series.hudLabel()}")
     }
 
     Row(
@@ -547,28 +656,47 @@ private fun TopBrandHeader(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Shift",
-                        style = titleStyle,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Text(
-                        text = "X",
-                        style = titleStyle,
-                        color = PlayerXColor,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Text(
-                        text = "O",
-                        style = titleStyle,
-                        color = PlayerOColor,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                if (isDailyChallengeMode) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Reto Diario ",
+                            style = titleStyle,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = "#$dailyPuzzleNumber",
+                            style = titleStyle.copy(fontFeatureSettings = "tnum"),
+                            color = PlayerXColor,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Shift",
+                            style = titleStyle,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = "X",
+                            style = titleStyle,
+                            color = PlayerXColor,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = "O",
+                            style = titleStyle,
+                            color = PlayerOColor,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
 
                 Text(
@@ -790,12 +918,149 @@ private fun TuneSettingsIcon(
     }
 }
 
+@Composable
+private fun DailyChallengeHudPill(
+    movesRemaining: Int,
+    maxMoves: Int,
+    attempts: Int,
+    status: DailyChallengeStatus,
+    isCpuThinking: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val pillShape = RoundedCornerShape(20.dp)
+    val rimColor by animateColorAsState(
+        targetValue = when (status) {
+            DailyChallengeStatus.SOLVED -> PlayerXColor.copy(alpha = 0.80f)
+            DailyChallengeStatus.FAILED -> PlayerOColor.copy(alpha = 0.72f)
+            DailyChallengeStatus.IN_PROGRESS -> if (isCpuThinking) {
+                PlayerOColor.copy(alpha = 0.55f)
+            } else {
+                PlayerXColor.copy(alpha = 0.55f)
+            }
+        },
+        animationSpec = tween(220),
+        label = "dailyHudRim",
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .clip(pillShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        SurfaceElevatedTop.copy(alpha = 0.86f),
+                        SurfaceElevatedBottom.copy(alpha = 0.92f),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.15.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(rimColor, SubtleOutline.copy(alpha = 0.85f)),
+                ),
+                shape = pillShape,
+            )
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                repeat(maxMoves) { index ->
+                    val isLit = index < movesRemaining
+                    val gemColor by animateColorAsState(
+                        targetValue = when {
+                            status == DailyChallengeStatus.SOLVED -> PlayerXColor
+                            isLit -> PlayerXColor
+                            else -> CellWellTop
+                        },
+                        animationSpec = tween(220),
+                        label = "dailyGem_$index",
+                    )
+                    val gemBorder by animateColorAsState(
+                        targetValue = when {
+                            status == DailyChallengeStatus.SOLVED -> PlayerXColor
+                            isLit -> PlayerXColor.copy(alpha = 0.95f)
+                            status == DailyChallengeStatus.FAILED -> PlayerOColor.copy(alpha = 0.55f)
+                            else -> SubtleOutline
+                        },
+                        animationSpec = tween(220),
+                        label = "dailyGemBorder_$index",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(gemColor)
+                            .border(1.4.dp, gemBorder, CircleShape),
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = "Movimientos: $movesRemaining",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = when (status) {
+                        DailyChallengeStatus.SOLVED -> PlayerXColor
+                        DailyChallengeStatus.FAILED -> PlayerOColor
+                        DailyChallengeStatus.IN_PROGRESS -> Color.White
+                    },
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    text = if (isCpuThinking) "CPU respondiendo…" else "Tú juegas con X",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = if (isCpuThinking) PlayerOColor else TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(CellWellTop.copy(alpha = 0.90f))
+                .border(1.dp, SubtleOutline.copy(alpha = 0.85f), CircleShape)
+                .padding(horizontal = 11.dp, vertical = 5.dp),
+        ) {
+            Text(
+                text = "Intento $attempts",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = TextHudBright,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
 private data class PhaseStatusUiKey(
     val winner: Player?,
     val drawReason: DrawReason?,
     val currentPlayer: Player,
     val phase: GamePhase,
     val isVsCpu: Boolean,
+    val isDailyChallengeMode: Boolean,
+    val dailyStatus: DailyChallengeStatus,
     val isCpuThinking: Boolean,
     val activeRemainingPieces: Int,
     val isSelectionActive: Boolean,
@@ -806,6 +1071,8 @@ private data class PhaseStatusUiKey(
 private fun FloatingPhaseStatus(
     gameState: GameState,
     matchConfig: MatchConfig,
+    isDailyChallengeMode: Boolean,
+    dailyStatus: DailyChallengeStatus,
     isCpuThinking: Boolean,
     activeRemainingPieces: Int,
     isMovementSelectionActive: Boolean,
@@ -813,7 +1080,11 @@ private fun FloatingPhaseStatus(
     modifier: Modifier = Modifier,
 ) {
     val accent by animateColorAsState(
-        targetValue = (gameState.winner ?: gameState.currentPlayer).accentColor(),
+        targetValue = when {
+            isDailyChallengeMode && dailyStatus == DailyChallengeStatus.FAILED -> PlayerOColor
+            isDailyChallengeMode && dailyStatus == DailyChallengeStatus.SOLVED -> PlayerXColor
+            else -> (gameState.winner ?: gameState.currentPlayer).accentColor()
+        },
         animationSpec = tween(durationMillis = 240),
         label = "floatingPhaseAccent",
     )
@@ -824,6 +1095,8 @@ private fun FloatingPhaseStatus(
         currentPlayer = gameState.currentPlayer,
         phase = gameState.phase,
         isVsCpu = matchConfig.mode == GameMode.VS_CPU,
+        isDailyChallengeMode = isDailyChallengeMode,
+        dailyStatus = dailyStatus,
         isCpuThinking = isCpuThinking,
         activeRemainingPieces = activeRemainingPieces,
         isSelectionActive = isMovementSelectionActive,
@@ -845,6 +1118,108 @@ private fun FloatingPhaseStatus(
             label = "floatingPhaseStatusTransition",
         ) { state ->
             when {
+                state.isDailyChallengeMode && state.dailyStatus == DailyChallengeStatus.SOLVED -> {
+                    val pillShape = RoundedCornerShape(50)
+                    Row(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .background(PlayerXContainer.copy(alpha = 0.88f))
+                            .border(1.25.dp, PlayerXColor.copy(alpha = 0.85f), pillShape)
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        PieceView(
+                            player = Player.X,
+                            modifier = Modifier.size(19.dp),
+                            isHighlighted = true,
+                            strokeWidthFraction = 0.24f,
+                            showDepth = false,
+                        )
+                        Text(
+                            text = "¡Reto superado!",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.2).sp,
+                            ),
+                            color = PlayerXColor,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
+                state.isDailyChallengeMode && state.dailyStatus == DailyChallengeStatus.FAILED -> {
+                    val pillShape = RoundedCornerShape(50)
+                    val failedText = if (state.winner == Player.O) {
+                        "La CPU encontró línea"
+                    } else {
+                        "Sin movimientos · Intenta de nuevo"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .background(PlayerOContainer.copy(alpha = 0.86f))
+                            .border(1.15.dp, PlayerOColor.copy(alpha = 0.78f), pillShape)
+                            .padding(horizontal = 15.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(PlayerOColor),
+                        )
+                        Text(
+                            text = failedText,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = PlayerOColor,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
+                state.isDailyChallengeMode -> {
+                    val dailyText = when {
+                        state.isCpuThinking || state.currentPlayer == Player.O -> "Turno de la CPU…"
+                        state.isSelectionActive -> "Elige cualquier casilla libre"
+                        else -> "Desliza una ficha (X) · Gana en 2 jugadas"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(CellWellTop.copy(alpha = 0.68f))
+                            .border(0.9.dp, SubtleOutline.copy(alpha = 0.80f), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(accent),
+                        )
+                        Text(
+                            text = dailyText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.15.sp,
+                            ),
+                            color = TextHudBright,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
                 state.winner != null -> {
                     val winAccent = state.winner.accentColor()
                     val pillShape = RoundedCornerShape(50)
@@ -995,6 +1370,266 @@ private fun FloatingPhaseStatus(
 }
 
 private val DrawActionAccent = Color(0xFFA8B9D6)
+
+@Composable
+private fun DailyBottomActionZone(
+    isVisible: Boolean,
+    onRetryDaily: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.height(BottomZoneHeight),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedVisibility(
+            visible = isVisible,
+            enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220)),
+            exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.92f, animationSpec = tween(160)),
+        ) {
+            ShiftActionButton(
+                text = "Reintentar",
+                accentColor = PlayerOColor,
+                compact = true,
+                onClick = onRetryDaily,
+                icon = { tint ->
+                    ShiftReplayIcon(
+                        tint = tint,
+                        modifier = Modifier.size(17.dp),
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DailyChallengeSolvedOverlay(
+    puzzleNumber: Int,
+    attempts: Int,
+    dailyCurrentStreak: Int,
+    canReplayLastMove: Boolean,
+    onReplayLastMove: () -> Unit,
+    onPracticeAgain: () -> Unit,
+    onGoHome: () -> Unit,
+) {
+    val cardShape = RoundedCornerShape(28.dp)
+    val statsPillShape = RoundedCornerShape(18.dp)
+    val attemptsText = if (attempts == 1) "1 intento" else "$attempts intentos"
+    val streakText = if (dailyCurrentStreak == 1) "1 día" else "$dailyCurrentStreak días"
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xBD080A10))
+            .clickable(enabled = false, onClick = {})
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .fillMaxWidth()
+                .shadow(
+                    elevation = 24.dp,
+                    shape = cardShape,
+                    ambientColor = PlayerXColor,
+                    spotColor = PlayerXColor,
+                )
+                .clip(cardShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(SurfaceElevatedTop, SurfaceElevatedBottom),
+                    ),
+                )
+                .border(
+                    width = 1.4.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(PlayerXColor.copy(alpha = 0.85f), SubtleOutline),
+                    ),
+                    shape = cardShape,
+                )
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(60.dp)
+                    .clip(CircleShape)
+                    .background(PlayerXContainer)
+                    .border(
+                        width = 1.4.dp,
+                        color = PlayerXColor.copy(alpha = 0.85f),
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                PieceView(
+                    player = Player.X,
+                    modifier = Modifier.size(32.dp),
+                    isHighlighted = true,
+                    strokeWidthFraction = 0.21f,
+                    showDepth = true,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = "¡Reto #$puzzleNumber superado!",
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                ),
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = "Reto Diario · Victoria en 2 jugadas",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(statsPillShape)
+                    .background(CellWellTop.copy(alpha = 0.90f))
+                    .border(1.dp, SubtleOutline.copy(alpha = 0.85f), statsPillShape)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = attemptsText,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = "Intentos",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(width = 1.dp, height = 28.dp)
+                        .background(SubtleOutline.copy(alpha = 0.75f)),
+                )
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = streakText,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = PlayerOColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = "Racha diaria",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            ShiftActionButton(
+                text = "Volver al inicio",
+                accentColor = PlayerXColor,
+                compact = false,
+                onClick = onGoHome,
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = onPracticeAgain,
+                modifier = Modifier
+                    .widthIn(min = 196.dp, max = 232.dp)
+                    .height(42.dp),
+                shape = CircleShape,
+                border = BorderStroke(
+                    width = 1.1.dp,
+                    color = PlayerXColor.copy(alpha = 0.55f),
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = CellWellTop.copy(alpha = 0.72f),
+                    contentColor = Color.White,
+                ),
+            ) {
+                Text(
+                    text = "Practicar de nuevo",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+
+            if (canReplayLastMove) {
+                Spacer(modifier = Modifier.height(6.dp))
+                TextButton(
+                    onClick = onReplayLastMove,
+                    modifier = Modifier.height(38.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ShiftPlayIcon(
+                            tint = PlayerXColor,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "Ver última jugada",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = TextHudBright,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun BottomActionZone(
@@ -1391,6 +2026,7 @@ private fun SeriesResultOverlay(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsBottomSheet(
+    isDailyChallengeMode: Boolean,
     onDismiss: () -> Unit,
     onNavigateHome: () -> Unit,
     onResetRound: () -> Unit,
@@ -1423,22 +2059,32 @@ private fun SettingsBottomSheet(
             )
 
             SheetActionRow(
-                title = "Cambiar modo / Ir al inicio",
-                subtitle = "Elige Contra CPU, 2 Jugadores o formato de serie",
+                title = if (isDailyChallengeMode) "Ir al inicio" else "Cambiar modo / Ir al inicio",
+                subtitle = if (isDailyChallengeMode) {
+                    "Vuelve al menú principal de ShiftXO"
+                } else {
+                    "Elige Contra CPU, 2 Jugadores o formato de serie"
+                },
                 onClick = onNavigateHome,
             )
 
             SheetActionRow(
-                title = "Reiniciar ronda actual",
-                subtitle = "Limpia el tablero manteniendo el marcador",
+                title = if (isDailyChallengeMode) "Reintentar reto" else "Reiniciar ronda actual",
+                subtitle = if (isDailyChallengeMode) {
+                    "Vuelve el tablero a la posición inicial del reto"
+                } else {
+                    "Limpia el tablero manteniendo el marcador"
+                },
                 onClick = onResetRound,
             )
 
-            SheetActionRow(
-                title = "Reiniciar marcador (0-0)",
-                subtitle = "Vuelve las puntuaciones a cero",
-                onClick = onRequestResetScores,
-            )
+            if (!isDailyChallengeMode) {
+                SheetActionRow(
+                    title = "Reiniciar marcador (0-0)",
+                    subtitle = "Vuelve las puntuaciones a cero",
+                    onClick = onRequestResetScores,
+                )
+            }
 
             HorizontalDivider(
                 color = SubtleOutline.copy(alpha = 0.7f),
@@ -1820,6 +2466,111 @@ private fun GameScreenSeriesFinalePreview() {
             ),
             onCellTap = {},
             onPlayAgain = {},
+            onResetScores = {},
+            onToggleSound = {},
+        )
+    }
+}
+
+@Preview(
+    name = "6. Reto Diario — En curso (2 movimientos)",
+    showBackground = true,
+    backgroundColor = 0xFF0C0E13,
+)
+@Composable
+private fun GameScreenDailyChallengePreview() {
+    val puzzle = DailyPuzzle(
+        dateKey = "2026-04-12",
+        puzzleNumber = 102,
+        initialBoard = listOf(
+            Player.X, Player.O, Player.O,
+            null, Player.O, Player.X,
+            null, Player.X, null,
+        ),
+    )
+    val gameState = puzzle.toInitialGameState()
+    ShiftXOTheme {
+        GameScreenContent(
+            uiState = GameUiState(
+                gameState = gameState,
+                pieces = gameState.toUiPieces(),
+                isDailyChallengeMode = true,
+                dailyPuzzle = puzzle,
+                dailyMovesUsed = 0,
+                dailyAttempts = 1,
+                dailyStatus = DailyChallengeStatus.IN_PROGRESS,
+                todayDateKey = puzzle.dateKey,
+                todayPuzzleNumber = puzzle.puzzleNumber,
+                completedRounds = 5,
+            ),
+            onCellTap = {},
+            onPlayAgain = {},
+            onRetryDaily = {},
+            onResetScores = {},
+            onToggleSound = {},
+        )
+    }
+}
+
+@Preview(
+    name = "7. Reto Diario — Superado (Overlay)",
+    showBackground = true,
+    backgroundColor = 0xFF0C0E13,
+)
+@Composable
+private fun GameScreenDailySolvedPreview() {
+    val puzzle = DailyPuzzle(
+        dateKey = "2026-04-12",
+        puzzleNumber = 102,
+        initialBoard = listOf(
+            Player.X, Player.O, Player.O,
+            null, Player.O, Player.X,
+            null, Player.X, null,
+        ),
+    )
+    val solvedState = GameState(
+        board = listOf(
+            Player.X, Player.O, Player.O,
+            Player.X, Player.O, null,
+            Player.X, null, Player.O,
+        ),
+        currentPlayer = Player.X,
+        phase = GamePhase.MOVEMENT,
+        winner = Player.X,
+        winningLine = listOf(0, 3, 6),
+    )
+    val pieces = solvedState.toUiPieces()
+    val winningPiece = pieces.first { it.cellIndex == 6 }
+    ShiftXOTheme {
+        GameScreenContent(
+            uiState = GameUiState(
+                gameState = solvedState,
+                pieces = pieces,
+                lastMove = LastMove(
+                    pieceId = winningPiece.id,
+                    fromIndex = 7,
+                    toIndex = 6,
+                    player = Player.X,
+                    isWinningMove = true,
+                ),
+                isDailyChallengeMode = true,
+                dailyPuzzle = puzzle,
+                dailyMovesUsed = 2,
+                dailyAttempts = 2,
+                dailyStatus = DailyChallengeStatus.SOLVED,
+                todayDateKey = puzzle.dateKey,
+                todayPuzzleNumber = puzzle.puzzleNumber,
+                playerStats = PlayerStats(
+                    lastCompletedDailyDate = "2026-04-12",
+                    dailyCurrentStreak = 4,
+                    dailyBestStreak = 7,
+                    totalDailiesCompleted = 12,
+                ),
+                completedRounds = 5,
+            ),
+            onCellTap = {},
+            onPlayAgain = {},
+            onRetryDaily = {},
             onResetScores = {},
             onToggleSound = {},
         )

@@ -102,7 +102,10 @@ fun StatsBottomSheetContent(
     onRequestResetStats: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val hasAnyStats = stats.totalCpuRounds > 0 || stats.localRoundsPlayed > 0 || stats.cpuSeriesWon > 0
+    val hasAnyStats = stats.totalCpuRounds > 0 ||
+        stats.localRoundsPlayed > 0 ||
+        stats.cpuSeriesWon > 0 ||
+        stats.totalDailiesCompleted > 0
 
     Column(
         modifier = modifier,
@@ -120,7 +123,7 @@ fun StatsBottomSheetContent(
                 softWrap = false,
             )
             Text(
-                text = "Resumen contra CPU y local",
+                text = "Resumen contra CPU, reto diario y local",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 maxLines = 1,
@@ -165,6 +168,9 @@ fun StatsBottomSheetContent(
 
         // Wins breakdown by CPU difficulty
         DifficultyBreakdownSection(stats = stats)
+
+        // Daily Challenge stats summary
+        DailyChallengeStatsSection(stats = stats)
 
         HorizontalDivider(color = SubtleOutline.copy(alpha = 0.75f))
 
@@ -460,6 +466,68 @@ private fun DifficultyBreakdownSection(stats: PlayerStats) {
 }
 
 @Composable
+private fun DailyChallengeStatsSection(stats: PlayerStats) {
+    val barShape = RoundedCornerShape(18.dp)
+    val hasActiveDailyStreak = stats.dailyCurrentStreak > 0
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Reto Diario",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = TextHudBright,
+            maxLines = 1,
+            softWrap = false,
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(barShape)
+                .background(
+                    if (hasActiveDailyStreak) {
+                        PlayerXContainer.copy(alpha = 0.36f)
+                    } else {
+                        CellWellTop.copy(alpha = 0.88f)
+                    },
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (hasActiveDailyStreak) {
+                        PlayerXColor.copy(alpha = 0.50f)
+                    } else {
+                        SubtleOutline.copy(alpha = 0.85f)
+                    },
+                    shape = barShape,
+                )
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OverviewStatCell(
+                value = stats.totalDailiesCompleted.toString(),
+                label = "Resueltos",
+                valueColor = if (stats.totalDailiesCompleted > 0) PlayerXColor else TextHudBright,
+                modifier = Modifier.weight(1f),
+            )
+            OverviewStatCell(
+                value = stats.dailyCurrentStreak.toString(),
+                label = "Racha diaria",
+                valueColor = if (stats.dailyCurrentStreak > 0) PlayerOColor else TextHudBright,
+                modifier = Modifier.weight(1f),
+            )
+            OverviewStatCell(
+                value = stats.dailyBestStreak.toString(),
+                label = "Mejor racha",
+                valueColor = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
 private fun ResetStatsConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
@@ -480,7 +548,7 @@ private fun ResetStatsConfirmDialog(
         },
         text = {
             Text(
-                text = "Se borrarán tus rachas, victorias y rondas registradas. Tus preferencias de modo y sonido se conservarán.",
+                text = "Se borrarán tus rachas, retos diarios, victorias y rondas registradas. Tus preferencias de modo y sonido se conservarán.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
@@ -548,6 +616,10 @@ private fun StatsContentMasterDominatedPreview() {
                 localRoundsPlayed = 11,
                 currentCpuStreak = 3,
                 bestCpuStreak = 6,
+                lastCompletedDailyDate = "2026-04-12",
+                dailyCurrentStreak = 4,
+                dailyBestStreak = 9,
+                totalDailiesCompleted = 14,
             ),
             onRequestResetStats = {},
             modifier = Modifier

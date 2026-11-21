@@ -2,15 +2,20 @@ package com.sv.shiftxo.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import com.sv.shiftxo.data.local.CpuRoundOutcome
+import com.sv.shiftxo.data.local.DailyDateInfo
+import com.sv.shiftxo.data.local.DailyDateProvider
 import com.sv.shiftxo.data.local.InMemoryShiftStatsRepository
 import com.sv.shiftxo.data.local.ShiftStatsRepository
 import com.sv.shiftxo.domain.model.CpuDifficulty
+import com.sv.shiftxo.domain.model.DailyPuzzle
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.domain.usecase.CheckWinnerUseCase
 import com.sv.shiftxo.domain.usecase.ComputeCpuMoveUseCase
+import com.sv.shiftxo.domain.usecase.GetDailyPuzzleUseCase
 import com.sv.shiftxo.domain.usecase.HandleCellTapUseCase
+import com.sv.shiftxo.presentation.state.DailyChallengeStatus
 import com.sv.shiftxo.presentation.state.GameFeedbackEvent
 import com.sv.shiftxo.presentation.state.GameMode
 import com.sv.shiftxo.presentation.state.GameUiState
@@ -44,6 +49,8 @@ class GameViewModel(
     private val handleCellTapUseCase: HandleCellTapUseCase,
     private val computeCpuMoveUseCase: ComputeCpuMoveUseCase,
     private val repository: ShiftStatsRepository = InMemoryShiftStatsRepository(),
+    private val getDailyPuzzleUseCase: GetDailyPuzzleUseCase = GetDailyPuzzleUseCase(),
+    private val dateProvider: DailyDateProvider = DailyDateProvider(),
 ) : ViewModel() {
 
     constructor(
@@ -79,8 +86,17 @@ class GameViewModel(
     private var roundCounter: Int = 0
     private var landingCounter: Int = 0
     private var roundMoveCount: Int = 0
+    private var activeDailyDateInfo: DailyDateInfo = dateProvider.currentDateInfo()
 
-    private val _uiState = MutableStateFlow(GameUiState())
+    private val _uiState = MutableStateFlow(
+        GameUiState(
+            todayDateKey = activeDailyDateInfo.todayDateKey,
+            todayPuzzleNumber = getDailyPuzzleUseCase(
+                dateKey = activeDailyDateInfo.todayDateKey,
+                dayIndex = activeDailyDateInfo.dayIndex,
+            ).puzzleNumber,
+        ),
+    )
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
 
     private val _feedbackEvents = MutableSharedFlow<GameFeedbackEvent>(extraBufferCapacity = 8)
@@ -117,7 +133,10 @@ class GameViewModel(
             )
 
             _uiState.update { current ->
-                val isBoardPristine = current.pieces.isEmpty() && current.scoreX == 0 && current.scoreO == 0
+                val isBoardPristine = !current.isDailyChallengeMode &&
+                    current.pieces.isEmpty() &&
+                    current.scoreX == 0 &&
+                    current.scoreO == 0
                 current.copy(
                     matchConfig = if (isBoardPristine) restoredConfig else current.matchConfig,
                     gameState = if (isBoardPristine) {
@@ -159,6 +178,11 @@ class GameViewModel(
                 seriesWinner = null,
                 seriesRoundsPlayed = 0,
                 seriesTotalMoves = 0,
+                isDailyChallengeMode = false,
+                dailyPuzzle = null,
+                dailyMovesUsed = 0,
+                dailyAttempts = 1,
+                dailyStatus = DailyChallengeStatus.IN_PROGRESS,
             )
         }
         scope.launch {
@@ -166,6 +190,56 @@ class GameViewModel(
                 mode = config.mode.name,
                 difficulty = config.cpuDifficulty.name,
                 series = config.series.name,
+            )
+        }
+    }
+
+    fun startDailyChallenge() {
+        cancelCpuTurn()
+        val dateInfo = dateProvider.currentDateInfo()
+        activeDailyDateInfo = dateInfo
+        val puzzle = getDailyPuzzleUseCase(
+            dateKey = dateInfo.todayDateKey,
+            dayIndex = dateInfo.dayIndex,
+        )
+        val initialState = puzzle.toInitialGameState()
+        roundCounter++
+        roundMoveCount = 0
+        _uiState.update { current ->
+            current.copy(
+                gameState = initialState,
+                pieces = initialState.toUiPieces(roundId = roundCounter),
+                lastMove = null,
+                lastLanding = null,
+                isCpuThinking = false,
+                seriesWinner = null,
+                isDailyChallengeMode = true,
+                dailyPuzzle = puzzle,
+                dailyMovesUsed = 0,
+                dailyAttempts = 1,
+                dailyStatus = DailyChallengeStatus.IN_PROGRESS,
+                todayDateKey = dateInfo.todayDateKey,
+                todayPuzzleNumber = puzzle.puzzleNumber,
+            )
+        }
+    }
+
+    fun retryDailyChallenge() {
+        cancelCpuTurn()
+        val puzzle = _uiState.value.dailyPuzzle ?: return
+        val initialState = puzzle.toInitialGameState()
+        roundCounter++
+        roundMoveCount = 0
+        _uiState.update { current ->
+            current.copy(
+                gameState = initialState,
+                pieces = initialState.toUiPieces(roundId = roundCounter),
+                lastMove = null,
+                lastLanding = null,
+                isCpuThinking = false,
+                dailyMovesUsed = 0,
+                dailyAttempts = current.dailyAttempts + 1,
+                dailyStatus = DailyChallengeStatus.IN_PROGRESS,
             )
         }
     }
@@ -186,6 +260,22 @@ class GameViewModel(
 
     fun onExitToHome() {
         cancelCpuTurn()
+        refreshDailyMetadata()
+    }
+
+    private fun refreshDailyMetadata() {
+        val dateInfo = dateProvider.currentDateInfo()
+        activeDailyDateInfo = dateInfo
+        val puzzleNumber = getDailyPuzzleUseCase(
+            dateKey = dateInfo.todayDateKey,
+            dayIndex = dateInfo.dayIndex,
+        ).puzzleNumber
+        _uiState.update { current ->
+            current.copy(
+                todayDateKey = dateInfo.todayDateKey,
+                todayPuzzleNumber = puzzleNumber,
+            )
+        }
     }
 
     fun onCellTap(index: Int) {
@@ -213,11 +303,13 @@ class GameViewModel(
         var eventsToEmit: List<GameFeedbackEvent> = emptyList()
         var moveCompleted = false
         var completedRoundStats: CompletedRoundStats? = null
+        var dailySolvedInfo: DailyDateInfo? = null
 
         _uiState.update { current ->
             eventsToEmit = emptyList()
             moveCompleted = false
             completedRoundStats = null
+            dailySolvedInfo = null
 
             if (isHumanInputBlocked(current)) return@update current
 
@@ -263,6 +355,46 @@ class GameViewModel(
             }
             val newWinner = winResult?.winner ?: updatedGameState.winner
             val isDrawEnded = updatedGameState.isDraw && newWinner == null
+
+            if (current.isDailyChallengeMode) {
+                val dailyOutcome = evaluateDailyChallengeStep(
+                    current = current,
+                    mover = previousState.currentPlayer,
+                    newWinner = newWinner,
+                    isDrawEnded = isDrawEnded,
+                )
+                eventsToEmit = buildList {
+                    add(GameFeedbackEvent.PieceMoved(nextMoveStep))
+                    dailyOutcome.terminalEvent?.let { add(it) }
+                }
+                if (dailyOutcome.newlySolved) {
+                    dailySolvedInfo = activeDailyDateInfo
+                }
+                val recordedLastMove = syncResult.movedPieceId?.let { pieceId ->
+                    syncResult.landingPulse?.let { landing ->
+                        LastMove(
+                            pieceId = pieceId,
+                            fromIndex = syncResult.fromIndex,
+                            toIndex = landing.cellIndex,
+                            player = landing.player,
+                            isWinningMove = dailyOutcome.status == DailyChallengeStatus.SOLVED,
+                        )
+                    }
+                }
+                return@update current.copy(
+                    gameState = updatedGameState,
+                    pieces = syncResult.pieces,
+                    lastMove = recordedLastMove ?: current.lastMove,
+                    lastLanding = syncResult.landingPulse ?: current.lastLanding,
+                    dailyMovesUsed = dailyOutcome.movesUsed,
+                    dailyStatus = dailyOutcome.status,
+                    completedRounds = if (dailyOutcome.newlySolved) {
+                        current.completedRounds + 1
+                    } else {
+                        current.completedRounds
+                    },
+                )
+            }
 
             eventsToEmit = buildList {
                 add(GameFeedbackEvent.PieceMoved(nextMoveStep))
@@ -329,6 +461,7 @@ class GameViewModel(
             roundMoveCount++
         }
         completedRoundStats?.let { persistCompletedRound(it) }
+        dailySolvedInfo?.let { persistDailyChallengeSolved(it) }
         eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
 
         if (moveCompleted) {
@@ -432,10 +565,82 @@ class GameViewModel(
         }
     }
 
+    private data class DailyStepOutcome(
+        val movesUsed: Int,
+        val status: DailyChallengeStatus,
+        val terminalEvent: GameFeedbackEvent?,
+        val newlySolved: Boolean,
+    )
+
+    private fun evaluateDailyChallengeStep(
+        current: GameUiState,
+        mover: Player,
+        newWinner: Player?,
+        isDrawEnded: Boolean,
+    ): DailyStepOutcome {
+        val maxMoves = current.dailyPuzzle?.maxPlayerMoves ?: DailyPuzzle.DEFAULT_MAX_MOVES
+        if (mover == Player.X) {
+            val nextMoves = current.dailyMovesUsed + 1
+            return when {
+                newWinner == Player.X && nextMoves <= maxMoves -> DailyStepOutcome(
+                    movesUsed = nextMoves,
+                    status = DailyChallengeStatus.SOLVED,
+                    terminalEvent = GameFeedbackEvent.RoundWon(Player.X),
+                    newlySolved = true,
+                )
+
+                newWinner == Player.O || isDrawEnded || nextMoves >= maxMoves -> DailyStepOutcome(
+                    movesUsed = nextMoves,
+                    status = DailyChallengeStatus.FAILED,
+                    terminalEvent = GameFeedbackEvent.RoundLost,
+                    newlySolved = false,
+                )
+
+                else -> DailyStepOutcome(
+                    movesUsed = nextMoves,
+                    status = DailyChallengeStatus.IN_PROGRESS,
+                    terminalEvent = null,
+                    newlySolved = false,
+                )
+            }
+        } else {
+            return if (newWinner == Player.O || isDrawEnded) {
+                DailyStepOutcome(
+                    movesUsed = current.dailyMovesUsed,
+                    status = DailyChallengeStatus.FAILED,
+                    terminalEvent = GameFeedbackEvent.RoundLost,
+                    newlySolved = false,
+                )
+            } else {
+                DailyStepOutcome(
+                    movesUsed = current.dailyMovesUsed,
+                    status = DailyChallengeStatus.IN_PROGRESS,
+                    terminalEvent = null,
+                    newlySolved = false,
+                )
+            }
+        }
+    }
+
+    private fun persistDailyChallengeSolved(dateInfo: DailyDateInfo) {
+        scope.launch {
+            repository.markFirstRoundCompleted()
+            repository.recordDailyChallengeCompleted(
+                todayDateKey = dateInfo.todayDateKey,
+                yesterdayDateKey = dateInfo.yesterdayDateKey,
+            )
+        }
+    }
+
     private fun isHumanInputBlocked(state: GameUiState): Boolean {
         if (state.isCpuThinking) return true
         if (state.seriesWinner != null) return true
         if (state.gameState.isGameOver) return true
+        if (state.isDailyChallengeMode) {
+            if (state.dailyStatus != DailyChallengeStatus.IN_PROGRESS) return true
+            if (state.gameState.currentPlayer == Player.O) return true
+            return false
+        }
         if (state.matchConfig.mode == GameMode.VS_CPU && state.gameState.currentPlayer == Player.O) {
             return true
         }
@@ -447,15 +652,20 @@ class GameViewModel(
         var moveCompleted = false
         var stateChanged = false
         var completedRoundStats: CompletedRoundStats? = null
+        var dailySolvedInfo: DailyDateInfo? = null
 
         _uiState.update { current ->
             eventsToEmit = emptyList()
             moveCompleted = false
             stateChanged = false
             completedRoundStats = null
+            dailySolvedInfo = null
 
             val previousState = current.gameState
             if (previousState.isGameOver || current.seriesWinner != null) return@update current
+            if (current.isDailyChallengeMode && current.dailyStatus != DailyChallengeStatus.IN_PROGRESS) {
+                return@update current
+            }
 
             val updatedGameState = handleCellTapUseCase(previousState, index)
             if (updatedGameState == previousState) return@update current
@@ -487,6 +697,48 @@ class GameViewModel(
             }
             val newWinner = winResult?.winner ?: updatedGameState.winner
             val isDrawEnded = updatedGameState.isDraw && newWinner == null
+
+            if (current.isDailyChallengeMode) {
+                val dailyOutcome = evaluateDailyChallengeStep(
+                    current = current,
+                    mover = landing.player,
+                    newWinner = newWinner,
+                    isDrawEnded = isDrawEnded,
+                )
+                eventsToEmit = buildList {
+                    if (landing.isMove) {
+                        add(GameFeedbackEvent.PieceMoved(nextMoveStep))
+                    } else {
+                        add(GameFeedbackEvent.PiecePlaced(nextMoveStep))
+                    }
+                    dailyOutcome.terminalEvent?.let { add(it) }
+                }
+                if (dailyOutcome.newlySolved) {
+                    dailySolvedInfo = activeDailyDateInfo
+                }
+                val recordedLastMove = syncResult.movedPieceId?.let { pieceId ->
+                    LastMove(
+                        pieceId = pieceId,
+                        fromIndex = syncResult.fromIndex,
+                        toIndex = landing.cellIndex,
+                        player = landing.player,
+                        isWinningMove = dailyOutcome.status == DailyChallengeStatus.SOLVED,
+                    )
+                }
+                return@update current.copy(
+                    gameState = updatedGameState,
+                    pieces = syncResult.pieces,
+                    lastMove = recordedLastMove ?: current.lastMove,
+                    lastLanding = landing,
+                    dailyMovesUsed = dailyOutcome.movesUsed,
+                    dailyStatus = dailyOutcome.status,
+                    completedRounds = if (dailyOutcome.newlySolved) {
+                        current.completedRounds + 1
+                    } else {
+                        current.completedRounds
+                    },
+                )
+            }
 
             eventsToEmit = buildList {
                 if (landing.isMove) {
@@ -555,13 +807,19 @@ class GameViewModel(
             roundMoveCount++
         }
         completedRoundStats?.let { persistCompletedRound(it) }
+        dailySolvedInfo?.let { persistDailyChallengeSolved(it) }
         eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
         return stateChanged
     }
 
     private fun scheduleCpuTurnIfNeeded() {
         val snapshot = _uiState.value
-        if (snapshot.matchConfig.mode != GameMode.VS_CPU) return
+        val cpuActive = if (snapshot.isDailyChallengeMode) {
+            snapshot.dailyStatus == DailyChallengeStatus.IN_PROGRESS
+        } else {
+            snapshot.matchConfig.mode == GameMode.VS_CPU
+        }
+        if (!cpuActive) return
         if (snapshot.gameState.currentPlayer != Player.O) return
         if (snapshot.gameState.isGameOver || snapshot.seriesWinner != null) return
 
@@ -573,8 +831,13 @@ class GameViewModel(
 
             val desiredPauseMs = Random.nextLong(CPU_MIN_THINK_MS, CPU_MAX_THINK_MS + 1L)
             val startTimeMs = System.currentTimeMillis()
-            val stateToSolve = _uiState.value.gameState
-            val difficulty = _uiState.value.matchConfig.cpuDifficulty
+            val latestState = _uiState.value
+            val stateToSolve = latestState.gameState
+            val difficulty = if (latestState.isDailyChallengeMode) {
+                CpuDifficulty.MASTER
+            } else {
+                latestState.matchConfig.cpuDifficulty
+            }
 
             val cpuMove = withContext(Dispatchers.Default) {
                 computeCpuMoveUseCase(stateToSolve, difficulty)

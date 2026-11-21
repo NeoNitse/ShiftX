@@ -52,6 +52,10 @@ class ShiftDataStoreRepository(context: Context) : ShiftStatsRepository {
             localRoundsPlayed = prefs[Keys.LOCAL_ROUNDS_PLAYED] ?: 0,
             currentCpuStreak = prefs[Keys.CURRENT_CPU_STREAK] ?: 0,
             bestCpuStreak = prefs[Keys.BEST_CPU_STREAK] ?: 0,
+            lastCompletedDailyDate = prefs[Keys.LAST_COMPLETED_DAILY_DATE],
+            dailyCurrentStreak = prefs[Keys.DAILY_CURRENT_STREAK] ?: 0,
+            dailyBestStreak = prefs[Keys.DAILY_BEST_STREAK] ?: 0,
+            totalDailiesCompleted = prefs[Keys.TOTAL_DAILIES_COMPLETED] ?: 0,
         )
     }
 
@@ -115,6 +119,28 @@ class ShiftDataStoreRepository(context: Context) : ShiftStatsRepository {
         }
     }
 
+    override suspend fun recordDailyChallengeCompleted(
+        todayDateKey: String,
+        yesterdayDateKey: String,
+    ) {
+        dataStore.edit { prefs ->
+            val lastCompleted = prefs[Keys.LAST_COMPLETED_DAILY_DATE]
+            if (lastCompleted == todayDateKey) {
+                return@edit
+            }
+            val newStreak = if (lastCompleted == yesterdayDateKey) {
+                (prefs[Keys.DAILY_CURRENT_STREAK] ?: 0) + 1
+            } else {
+                1
+            }
+            val currentBest = prefs[Keys.DAILY_BEST_STREAK] ?: 0
+            prefs[Keys.LAST_COMPLETED_DAILY_DATE] = todayDateKey
+            prefs[Keys.DAILY_CURRENT_STREAK] = newStreak
+            prefs[Keys.DAILY_BEST_STREAK] = maxOf(currentBest, newStreak)
+            prefs[Keys.TOTAL_DAILIES_COMPLETED] = (prefs[Keys.TOTAL_DAILIES_COMPLETED] ?: 0) + 1
+        }
+    }
+
     override suspend fun resetStats() {
         dataStore.edit { prefs ->
             prefs.remove(Keys.CPU_WINS_EASY)
@@ -127,6 +153,10 @@ class ShiftDataStoreRepository(context: Context) : ShiftStatsRepository {
             prefs.remove(Keys.LOCAL_ROUNDS_PLAYED)
             prefs.remove(Keys.CURRENT_CPU_STREAK)
             prefs.remove(Keys.BEST_CPU_STREAK)
+            prefs.remove(Keys.LAST_COMPLETED_DAILY_DATE)
+            prefs.remove(Keys.DAILY_CURRENT_STREAK)
+            prefs.remove(Keys.DAILY_BEST_STREAK)
+            prefs.remove(Keys.TOTAL_DAILIES_COMPLETED)
         }
     }
 
@@ -147,5 +177,9 @@ class ShiftDataStoreRepository(context: Context) : ShiftStatsRepository {
         val LOCAL_ROUNDS_PLAYED = intPreferencesKey("local_rounds_played")
         val CURRENT_CPU_STREAK = intPreferencesKey("current_cpu_streak")
         val BEST_CPU_STREAK = intPreferencesKey("best_cpu_streak")
+        val LAST_COMPLETED_DAILY_DATE = stringPreferencesKey("last_completed_daily_date")
+        val DAILY_CURRENT_STREAK = intPreferencesKey("daily_current_streak")
+        val DAILY_BEST_STREAK = intPreferencesKey("daily_best_streak")
+        val TOTAL_DAILIES_COMPLETED = intPreferencesKey("total_dailies_completed")
     }
 }

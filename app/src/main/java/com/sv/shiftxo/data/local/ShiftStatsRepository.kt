@@ -15,6 +15,7 @@ interface ShiftStatsRepository {
     suspend fun recordCpuRoundResult(difficulty: String, outcome: CpuRoundOutcome)
     suspend fun recordCpuSeriesWin()
     suspend fun recordLocalRound()
+    suspend fun recordDailyChallengeCompleted(todayDateKey: String, yesterdayDateKey: String)
     suspend fun resetStats()
 }
 
@@ -80,6 +81,28 @@ class InMemoryShiftStatsRepository(
 
     override suspend fun recordLocalRound() {
         _stats.update { it.copy(localRoundsPlayed = it.localRoundsPlayed + 1) }
+    }
+
+    override suspend fun recordDailyChallengeCompleted(
+        todayDateKey: String,
+        yesterdayDateKey: String,
+    ) {
+        _stats.update { current ->
+            if (current.lastCompletedDailyDate == todayDateKey) {
+                return@update current
+            }
+            val newStreak = if (current.lastCompletedDailyDate == yesterdayDateKey) {
+                current.dailyCurrentStreak + 1
+            } else {
+                1
+            }
+            current.copy(
+                lastCompletedDailyDate = todayDateKey,
+                dailyCurrentStreak = newStreak,
+                dailyBestStreak = maxOf(current.dailyBestStreak, newStreak),
+                totalDailiesCompleted = current.totalDailiesCompleted + 1,
+            )
+        }
     }
 
     override suspend fun resetStats() {
