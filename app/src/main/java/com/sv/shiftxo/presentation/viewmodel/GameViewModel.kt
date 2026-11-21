@@ -79,6 +79,7 @@ class GameViewModel(
                 null
             }
             val newWinner = winResult?.winner ?: updatedGameState.winner
+            val isDrawEnded = updatedGameState.isDraw && newWinner == null
 
             eventsToEmit = buildList {
                 if (landing.isMove) {
@@ -88,6 +89,8 @@ class GameViewModel(
                 }
                 if (newWinner != null) {
                     add(GameFeedbackEvent.RoundWon(newWinner))
+                } else if (isDrawEnded) {
+                    add(GameFeedbackEvent.RoundDrawn)
                 }
             }
 
@@ -97,7 +100,12 @@ class GameViewModel(
                 lastLanding = landing,
                 scoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX,
                 scoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO,
-                completedRounds = if (newWinner != null) current.completedRounds + 1 else current.completedRounds,
+                draws = if (isDrawEnded) current.draws + 1 else current.draws,
+                completedRounds = if (newWinner != null || isDrawEnded) {
+                    current.completedRounds + 1
+                } else {
+                    current.completedRounds
+                },
             )
         }
 
@@ -166,11 +174,14 @@ class GameViewModel(
                 null
             }
             val newWinner = winResult?.winner ?: updatedGameState.winner
+            val isDrawEnded = updatedGameState.isDraw && newWinner == null
 
             eventsToEmit = buildList {
                 add(GameFeedbackEvent.PieceMoved(nextMoveStep))
                 if (newWinner != null) {
                     add(GameFeedbackEvent.RoundWon(newWinner))
+                } else if (isDrawEnded) {
+                    add(GameFeedbackEvent.RoundDrawn)
                 }
             }
 
@@ -180,7 +191,12 @@ class GameViewModel(
                 lastLanding = syncResult.landingPulse ?: current.lastLanding,
                 scoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX,
                 scoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO,
-                completedRounds = if (newWinner != null) current.completedRounds + 1 else current.completedRounds,
+                draws = if (isDrawEnded) current.draws + 1 else current.draws,
+                completedRounds = if (newWinner != null || isDrawEnded) {
+                    current.completedRounds + 1
+                } else {
+                    current.completedRounds
+                },
             )
         }
 
@@ -194,10 +210,15 @@ class GameViewModel(
         roundCounter++
         roundMoveCount = 0
         _uiState.update { current ->
+            val nextStarter = current.startingPlayer.opponent()
             current.copy(
-                gameState = GameState(gameMode = current.gameState.gameMode),
+                gameState = GameState(
+                    currentPlayer = nextStarter,
+                    gameMode = current.gameState.gameMode,
+                ),
                 pieces = emptyList(),
                 lastLanding = null,
+                startingPlayer = nextStarter,
             )
         }
     }
@@ -207,11 +228,16 @@ class GameViewModel(
         roundMoveCount = 0
         _uiState.update { current ->
             current.copy(
-                gameState = GameState(gameMode = current.gameState.gameMode),
+                gameState = GameState(
+                    currentPlayer = Player.X,
+                    gameMode = current.gameState.gameMode,
+                ),
                 pieces = emptyList(),
                 lastLanding = null,
                 scoreX = 0,
                 scoreO = 0,
+                draws = 0,
+                startingPlayer = Player.X,
             )
         }
     }

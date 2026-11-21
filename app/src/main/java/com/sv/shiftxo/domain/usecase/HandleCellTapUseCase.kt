@@ -1,7 +1,9 @@
 package com.sv.shiftxo.domain.usecase
 
+import com.sv.shiftxo.domain.model.DrawReason
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
+import com.sv.shiftxo.domain.model.Player
 
 class HandleCellTapUseCase(
     private val checkWinnerUseCase: CheckWinnerUseCase = CheckWinnerUseCase(),
@@ -34,6 +36,7 @@ class HandleCellTapUseCase(
                 selectedCellIndex = null,
                 winner = winResult.winner,
                 winningLine = winResult.winningLine,
+                drawReason = null,
             )
         }
 
@@ -44,11 +47,18 @@ class HandleCellTapUseCase(
             GamePhase.PLACEMENT
         }
 
+        val initialHistory = if (nextPhase == GamePhase.MOVEMENT) {
+            mapOf(positionKey(updatedBoard, nextPlayer) to 1)
+        } else {
+            state.positionHistory
+        }
+
         return state.copy(
             board = updatedBoard,
             currentPlayer = nextPlayer,
             phase = nextPhase,
             selectedCellIndex = null,
+            positionHistory = initialHistory,
         )
     }
 
@@ -78,6 +88,9 @@ class HandleCellTapUseCase(
             this[cellIndex] = state.currentPlayer
         }.toList()
 
+        val nextShiftMovesCount = state.shiftMovesCount + 1
+
+        // Victory always takes precedence over draw conditions (even on move 30 or 3rd repetition)
         val winResult = checkWinnerUseCase(updatedBoard)
         if (winResult != null) {
             return state.copy(
@@ -85,13 +98,51 @@ class HandleCellTapUseCase(
                 selectedCellIndex = null,
                 winner = winResult.winner,
                 winningLine = winResult.winningLine,
+                drawReason = null,
+                shiftMovesCount = nextShiftMovesCount,
             )
+        }
+
+        val nextPlayer = state.currentPlayer.opponent()
+        val updatedHistory = state.positionHistory.toMutableMap()
+        if (updatedHistory.isEmpty() && state.shiftMovesCount == 0) {
+            val startingKey = positionKey(state.board, state.currentPlayer)
+            updatedHistory[startingKey] = 1
+        }
+
+        val nextKey = positionKey(updatedBoard, nextPlayer)
+        val occurrences = (updatedHistory[nextKey] ?: 0) + 1
+        updatedHistory[nextKey] = occurrences
+
+        val drawReason = when {
+            occurrences >= GameState.REPETITION_DRAW_THRESHOLD -> DrawReason.THREEFOLD_REPETITION
+            nextShiftMovesCount >= GameState.MAX_SHIFT_MOVES -> DrawReason.MOVE_LIMIT
+            else -> null
         }
 
         return state.copy(
             board = updatedBoard,
-            currentPlayer = state.currentPlayer.opponent(),
+            currentPlayer = nextPlayer,
             selectedCellIndex = null,
+            drawReason = drawReason,
+            shiftMovesCount = nextShiftMovesCount,
+            positionHistory = updatedHistory.toMap(),
         )
+    }
+
+    private fun positionKey(board: List<Player?>, nextPlayer: Player): String {
+        return buildString(GameState.BOARD_SIZE + 2) {
+            for (cell in board) {
+                append(
+                    when (cell) {
+                        Player.X -> 'X'
+                        Player.O -> 'O'
+                        null -> '.'
+                    },
+                )
+            }
+            append('|')
+            append(nextPlayer.name)
+        }
     }
 }

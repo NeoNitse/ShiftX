@@ -73,7 +73,8 @@ import com.sv.shiftxo.presentation.state.UiPiece
 import com.sv.shiftxo.presentation.ui.shaders.ReactiveBoardSurface
 import com.sv.shiftxo.presentation.ui.theme.BoardRimHighlight
 import com.sv.shiftxo.presentation.ui.theme.BoardRimShadow
-import com.sv.shiftxo.presentation.ui.theme.CellBottomLipHighlight
+import com.sv.shiftxo.presentation.ui.theme.CellIdleRimBottom
+import com.sv.shiftxo.presentation.ui.theme.CellIdleRimTop
 import com.sv.shiftxo.presentation.ui.theme.CellWellBottom
 import com.sv.shiftxo.presentation.ui.theme.CellWellTop
 import com.sv.shiftxo.presentation.ui.theme.accentColor
@@ -219,6 +220,8 @@ fun BoardGrid(
                     cellCenterPx(gameState.winningLine[1])
                 }
 
+                gameState.isDraw -> boardCenter
+
                 hoveredCellIndex != null -> {
                     cellCenterPx(hoveredCellIndex!!)
                 }
@@ -236,6 +239,7 @@ fun BoardGrid(
 
             val targetLightColor = when {
                 gameState.winner != null -> gameState.winner.accentColor()
+                gameState.isDraw -> Color(0xFF8FA2C2)
                 isDraggingActive || gameState.selectedCellIndex != null -> gameState.currentPlayer.accentColor()
                 lastLanding != null -> lastLanding.player.accentColor()
                 else -> gameState.currentPlayer.accentColor()
@@ -243,6 +247,7 @@ fun BoardGrid(
 
             val baseLightIntensity = when {
                 gameState.winner != null -> 1.15f
+                gameState.isDraw -> 0.24f
                 isDraggingActive -> 1.12f
                 gameState.selectedCellIndex != null -> 1.05f
                 lastLanding != null -> 0.44f
@@ -508,7 +513,7 @@ fun BoardGrid(
                             gameState.selectedCellIndex == piece.cellIndex &&
                             !isDragged
                         val isWinningPiece = piece.cellIndex in gameState.winningLine
-                        val isDimmed = gameState.isGameOver && !isWinningPiece
+                        val isDimmed = gameState.winner != null && !isWinningPiece
                         val isMovableCandidate = isAwaitingMovementSelection &&
                             piece.player == gameState.currentPlayer
 
@@ -644,27 +649,27 @@ private fun RecessedBoardWell(
             val cornerPx = CellCornerRadius.toPx()
             val cornerRadius = CornerRadius(cornerPx, cornerPx)
 
-            // Recessed smoked cavity (semi-translucent so the GPU reactive light subtly bleeds through)
+            // Crisp dark-graphite well (clear figure-ground contrast vs obsidian chassis while letting GPU light glow through)
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        CellWellTop.copy(alpha = 0.88f),
-                        CellWellBottom.copy(alpha = 0.80f),
+                        CellWellTop.copy(alpha = 0.90f),
+                        CellWellBottom.copy(alpha = 0.86f),
                     ),
                 ),
                 cornerRadius = cornerRadius,
             )
 
-            // Soft inner top shadow simulating a physically carved socket
+            // Soft inner top shadow simulating a subtly recessed tactile tile without darkening it into the frame
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = 0.56f),
-                        Color.Black.copy(alpha = 0.16f),
+                        Color.Black.copy(alpha = 0.30f),
+                        Color.Black.copy(alpha = 0.08f),
                         Color.Transparent,
                     ),
                     startY = 0f,
-                    endY = size.height * 0.40f,
+                    endY = size.height * 0.32f,
                 ),
                 cornerRadius = cornerRadius,
             )
@@ -733,18 +738,23 @@ private fun RecessedBoardWell(
                 )
             }
 
-            // Concave rim bevel catching both ambient light and nearby GPU point light
-            val strokePx = 1.2.dp.toPx()
+            // Defined graphite-slate rim bevel catching both ambient light and nearby GPU point light
+            val strokePx = 1.25.dp.toPx()
+            val reactiveBevelTop = lerp(
+                CellIdleRimTop,
+                lightColor.copy(alpha = 0.45f),
+                clampedProx * 0.45f,
+            )
             val reactiveBevelBottom = lerp(
-                CellBottomLipHighlight,
-                lightColor.copy(alpha = 0.42f),
-                clampedProx * 0.85f,
+                CellIdleRimBottom,
+                lightColor.copy(alpha = 0.65f),
+                clampedProx * 0.72f,
             )
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = 0.52f),
-                        lightColor.copy(alpha = 0.14f * clampedProx),
+                        reactiveBevelTop,
+                        lerp(CellIdleRimTop, CellIdleRimBottom, 0.5f),
                         reactiveBevelBottom,
                     ),
                 ),

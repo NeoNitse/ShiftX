@@ -24,6 +24,8 @@ data class GameUiState(
     val lastLanding: LandingPulse? = null,
     val scoreX: Int = 0,
     val scoreO: Int = 0,
+    val draws: Int = 0,
+    val startingPlayer: Player = Player.X,
     val isSoundEnabled: Boolean = true,
     val completedRounds: Int = 0,
 ) {

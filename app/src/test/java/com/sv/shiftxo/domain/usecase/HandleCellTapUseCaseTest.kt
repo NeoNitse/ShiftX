@@ -1,5 +1,6 @@
 package com.sv.shiftxo.domain.usecase
 
+import com.sv.shiftxo.domain.model.DrawReason
 import com.sv.shiftxo.domain.model.GameMode
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
@@ -236,6 +237,124 @@ class HandleCellTapUseCaseTest {
         assertEquals(Player.O, state.winner)
         assertEquals(listOf(0, 1, 2), state.winningLine)
         assertEquals(GameMode.VS_CPU, state.gameMode)
+    }
+
+    @Test
+    fun `round starting with Player O alternates turns and enters MOVEMENT with O`() {
+        var state = GameState(currentPlayer = Player.O)
+
+        // O: 1, 2, 3 | X: 0, 4, 5 -> no winner, both place 3 pieces
+        state = handleCellTap(state, 1) // O (1)
+        assertEquals(Player.O, state.board[1])
+        assertEquals(Player.X, state.currentPlayer)
+
+        state = handleCellTap(state, 0) // X (1)
+        state = handleCellTap(state, 2) // O (2)
+        state = handleCellTap(state, 4) // X (2)
+        state = handleCellTap(state, 3) // O (3) -> X still needs 3rd piece
+        assertEquals(GamePhase.PLACEMENT, state.phase)
+        assertEquals(Player.X, state.currentPlayer)
+
+        state = handleCellTap(state, 5) // X (3) -> enters MOVEMENT, O's turn
+        assertEquals(GamePhase.MOVEMENT, state.phase)
+        assertEquals(Player.O, state.currentPlayer)
+        assertFalse(state.isGameOver)
+        assertEquals(0, state.shiftMovesCount)
+        assertEquals(1, state.positionHistory.size)
+    }
+
+    @Test
+    fun `draw by THREEFOLD_REPETITION triggers when same board and turn repeat 3 times in MOVEMENT`() {
+        // Place into non-winning board (X: 0, 4, 5 | O: 1, 2, 3), entering MOVEMENT with X's turn (occurrence #1)
+        var state = GameState()
+        state = handleCellTap(state, 0) // X
+        state = handleCellTap(state, 1) // O
+        state = handleCellTap(state, 4) // X
+        state = handleCellTap(state, 2) // O
+        state = handleCellTap(state, 5) // X
+        state = handleCellTap(state, 3) // O -> MOVEMENT, X's turn (P0 count = 1)
+        assertEquals(GamePhase.MOVEMENT, state.phase)
+
+        // Cycle 1: return to P0 (count = 2 -> still playing)
+        state = performMove(state, 5, 7) // X: 5 -> 7
+        state = performMove(state, 3, 6) // O: 3 -> 6
+        state = performMove(state, 7, 5) // X: 7 -> 5
+        state = performMove(state, 6, 3) // O: 6 -> 3 (P0 count = 2)
+        assertFalse(state.isDraw)
+        assertFalse(state.isGameOver)
+        assertEquals(4, state.shiftMovesCount)
+
+        // Cycle 2: return to P0 (count = 3 -> THREEFOLD_REPETITION!)
+        state = performMove(state, 5, 7) // X: 5 -> 7
+        state = performMove(state, 3, 6) // O: 3 -> 6
+        state = performMove(state, 7, 5) // X: 7 -> 5
+        assertFalse(state.isDraw)
+
+        state = performMove(state, 6, 3) // O: 6 -> 3 (P0 count = 3)
+        assertTrue(state.isDraw)
+        assertTrue(state.isGameOver)
+        assertEquals(DrawReason.THREEFOLD_REPETITION, state.drawReason)
+        assertNull(state.winner)
+        assertTrue(state.winningLine.isEmpty())
+        assertNull(state.selectedCellIndex)
+    }
+
+    @Test
+    fun `draw by MOVE_LIMIT triggers on 30th movement without winner`() {
+        // Non-winning board at shiftMovesCount = 28 -> move 29 continues, move 30 draws
+        var state = createMovementState(currentPlayer = Player.X).copy(
+            shiftMovesCount = GameState.MAX_SHIFT_MOVES - 2,
+        )
+
+        // Move 29 (X: 5 -> 7, non-winning)
+        state = performMove(state, 5, 7)
+        assertEquals(GameState.MAX_SHIFT_MOVES - 1, state.shiftMovesCount)
+        assertFalse(state.isDraw)
+        assertFalse(state.isGameOver)
+
+        // Move 30 (O: 3 -> 6, non-winning) -> MOVE_LIMIT draw
+        state = performMove(state, 3, 6)
+        assertEquals(GameState.MAX_SHIFT_MOVES, state.shiftMovesCount)
+        assertTrue(state.isDraw)
+        assertTrue(state.isGameOver)
+        assertEquals(DrawReason.MOVE_LIMIT, state.drawReason)
+        assertNull(state.winner)
+        assertNull(state.selectedCellIndex)
+    }
+
+    @Test
+    fun `forming 3 in a row on 30th movement awards victory and not draw`() {
+        // X at 0, 4, 5 | O at 1, 2, 3 -> X moves 5 -> 8 on move #30 to complete diagonal [0, 4, 8]
+        var state = createMovementState(currentPlayer = Player.X).copy(
+            shiftMovesCount = GameState.MAX_SHIFT_MOVES - 1,
+        )
+
+        state = performMove(state, 5, 8)
+
+        assertTrue(state.isGameOver)
+        assertFalse(state.isDraw)
+        assertNull(state.drawReason)
+        assertEquals(Player.X, state.winner)
+        assertEquals(listOf(0, 4, 8), state.winningLine)
+        assertEquals(GameState.MAX_SHIFT_MOVES, state.shiftMovesCount)
+        assertNull(state.selectedCellIndex)
+    }
+
+    @Test
+    fun `taps are ignored after a draw`() {
+        val drawState = createMovementState(currentPlayer = Player.X).copy(
+            drawReason = DrawReason.MOVE_LIMIT,
+            shiftMovesCount = GameState.MAX_SHIFT_MOVES,
+        )
+
+        assertEquals(drawState, handleCellTap(drawState, 0)) // own piece
+        assertEquals(drawState, handleCellTap(drawState, 1)) // opponent piece
+        assertEquals(drawState, handleCellTap(drawState, 6)) // empty cell
+    }
+
+    private fun performMove(state: GameState, from: Int, to: Int): GameState {
+        val selected = handleCellTap(state, from)
+        return handleCellTap(selected, to)
     }
 
     private fun createMovementState(currentPlayer: Player): GameState {

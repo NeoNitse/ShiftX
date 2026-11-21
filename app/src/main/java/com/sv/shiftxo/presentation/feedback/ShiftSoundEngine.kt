@@ -26,6 +26,7 @@ class ShiftSoundEngine(context: Context) {
         MOVE("shiftxo_sfx_move.wav"),
         INVALID("shiftxo_sfx_invalid.wav"),
         VICTORY("shiftxo_sfx_victory.wav"),
+        DRAW("shiftxo_sfx_draw.wav"),
     }
 
     @Volatile
@@ -63,6 +64,7 @@ class ShiftSoundEngine(context: Context) {
             prepareSound(SoundKey.MOVE, synthesizeMove())
             prepareSound(SoundKey.INVALID, synthesizeInvalid())
             prepareSound(SoundKey.VICTORY, synthesizeVictory())
+            prepareSound(SoundKey.DRAW, synthesizeDraw())
         }
     }
 
@@ -84,6 +86,10 @@ class ShiftSoundEngine(context: Context) {
 
     fun playVictory() {
         play(key = SoundKey.VICTORY, volume = 0.92f, rate = 1.0f)
+    }
+
+    fun playDraw() {
+        play(key = SoundKey.DRAW, volume = 0.72f, rate = 1.0f)
     }
 
     fun release() {
@@ -251,6 +257,32 @@ class ShiftSoundEngine(context: Context) {
             }
 
             samples[i] = floatToPcm16(mix * smoothTail(i, count, tailMs = 14.0) * 0.78)
+        }
+        return samples
+    }
+
+    // 6. Calm neutral 2-note resolution for a draw (D5 -> C5, ~210 ms)
+    private fun synthesizeDraw(): ShortArray {
+        val durationSec = 0.210
+        val count = (SAMPLE_RATE * durationSec).toInt()
+        val samples = ShortArray(count)
+
+        val notes = listOf(
+            Triple(587.33, 0.000, 0.42), // D5
+            Triple(523.25, 0.088, 0.44), // C5
+        )
+
+        for (i in 0 until count) {
+            val t = i.toDouble() / SAMPLE_RATE
+            var mix = 0.0
+            for ((freq, startSec, amp) in notes) {
+                val localT = t - startSec
+                if (localT >= 0.0) {
+                    val env = smoothAttack(localT, 0.004) * exp(-localT * 18.0)
+                    mix += sin(TWO_PI * freq * localT) * env * amp
+                }
+            }
+            samples[i] = floatToPcm16(mix * smoothTail(i, count, tailMs = 12.0) * 0.72)
         }
         return samples
     }

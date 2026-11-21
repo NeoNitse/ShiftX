@@ -34,10 +34,10 @@ half4 main(float2 fragCoord) {
     float minDim = max(min(safeRes.x, safeRes.y), 1.0);
     float2 uv = fragCoord / safeRes;
 
-    // Smoked glass / dark brushed anodized metal base
-    float3 topMetal = float3(0.118, 0.138, 0.184);
-    float3 midMetal = float3(0.082, 0.096, 0.129);
-    float3 botMetal = float3(0.056, 0.066, 0.090);
+    // Smoked glass / dark brushed anodized metal base (deep obsidian so graphite cells stand out cleanly)
+    float3 topMetal = float3(0.088, 0.104, 0.140);
+    float3 midMetal = float3(0.064, 0.076, 0.104);
+    float3 botMetal = float3(0.046, 0.055, 0.076);
     float3 col = mix(topMetal, midMetal, smoothstep(0.0, 0.55, uv.y));
     col = mix(col, botMetal, smoothstep(0.55, 1.0, uv.y));
 

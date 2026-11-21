@@ -20,6 +20,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,7 +62,7 @@ import com.sv.shiftxo.presentation.ui.theme.CellWellTop
 import com.sv.shiftxo.presentation.ui.theme.SubtleOutline
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedBottom
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedTop
-import com.sv.shiftxo.presentation.ui.theme.TextPrimary
+import com.sv.shiftxo.presentation.ui.theme.TextScoreInactive
 import com.sv.shiftxo.presentation.ui.theme.TextSecondary
 import com.sv.shiftxo.presentation.ui.theme.accentColor
 import com.sv.shiftxo.presentation.ui.theme.containerColor
@@ -73,15 +74,17 @@ private val PillHalfShape = RoundedCornerShape(16.dp)
 fun ScoreHeader(
     scoreX: Int,
     scoreO: Int,
+    draws: Int,
     currentPlayer: Player,
     phase: GamePhase,
     winner: Player?,
+    isDraw: Boolean,
     remainingPiecesX: Int,
     remainingPiecesO: Int,
     modifier: Modifier = Modifier,
 ) {
-    val isXHighlighted = (winner == null && currentPlayer == Player.X) || winner == Player.X
-    val isOHighlighted = (winner == null && currentPlayer == Player.O) || winner == Player.O
+    val isXHighlighted = (!isDraw && winner == null && currentPlayer == Player.X) || winner == Player.X
+    val isOHighlighted = (!isDraw && winner == null && currentPlayer == Player.O) || winner == Player.O
 
     Box(
         modifier = modifier
@@ -91,15 +94,15 @@ fun ScoreHeader(
             .background(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        SurfaceElevatedTop.copy(alpha = 0.72f),
-                        SurfaceElevatedBottom.copy(alpha = 0.80f),
+                        SurfaceElevatedTop.copy(alpha = 0.78f),
+                        SurfaceElevatedBottom.copy(alpha = 0.86f),
                     ),
                 ),
             )
             .border(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
-                    colors = listOf(CardTopRim, SubtleOutline.copy(alpha = 0.85f)),
+                    colors = listOf(CardTopRim, SubtleOutline.copy(alpha = 0.90f)),
                 ),
                 shape = PillOuterShape,
             )
@@ -115,19 +118,14 @@ fun ScoreHeader(
                 phase = phase,
                 remainingPieces = remainingPiecesX,
                 isHighlighted = isXHighlighted,
+                isNeutralDraw = isDraw,
                 mirrorLayout = false,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
             )
 
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .width(1.dp)
-                    .height(24.dp)
-                    .background(SubtleOutline.copy(alpha = 0.75f)),
-            )
+            CenterDividerOrDraws(draws = draws)
 
             ScoreHalf(
                 player = Player.O,
@@ -135,10 +133,56 @@ fun ScoreHeader(
                 phase = phase,
                 remainingPieces = remainingPiecesO,
                 isHighlighted = isOHighlighted,
+                isNeutralDraw = isDraw,
                 mirrorLayout = true,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CenterDividerOrDraws(draws: Int) {
+    AnimatedContent(
+        targetState = draws > 0,
+        transitionSpec = {
+            fadeIn(tween(200)) togetherWith fadeOut(tween(160))
+        },
+        label = "drawsDividerTransition",
+    ) { hasDraws ->
+        if (hasDraws) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CellWellTop.copy(alpha = 0.90f))
+                    .border(0.9.dp, SubtleOutline.copy(alpha = 0.90f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                    .semantics { contentDescription = "$draws empates" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "= $draws",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                        letterSpacing = 0.2.sp,
+                    ),
+                    color = TextScoreInactive,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 5.dp)
+                    .width(1.dp)
+                    .height(24.dp)
+                    .background(SubtleOutline.copy(alpha = 0.85f)),
             )
         }
     }
@@ -151,6 +195,7 @@ private fun ScoreHalf(
     phase: GamePhase,
     remainingPieces: Int,
     isHighlighted: Boolean,
+    isNeutralDraw: Boolean,
     mirrorLayout: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -158,7 +203,11 @@ private fun ScoreHalf(
     val container = player.containerColor()
 
     val halfAlphaState = animateFloatAsState(
-        targetValue = if (isHighlighted) 1f else 0.44f,
+        targetValue = when {
+            isNeutralDraw -> 0.86f
+            isHighlighted -> 1f
+            else -> 0.64f
+        },
         animationSpec = tween(durationMillis = 240),
         label = "scoreHalfAlpha_${player.name}",
     )
@@ -170,19 +219,20 @@ private fun ScoreHalf(
     )
 
     val bgColor by animateColorAsState(
-        targetValue = if (isHighlighted) container.copy(alpha = 0.78f) else Color.Transparent,
+        targetValue = if (isHighlighted) container.copy(alpha = 0.84f) else Color.Transparent,
         animationSpec = tween(durationMillis = 240),
         label = "scoreHalfBg_${player.name}",
     )
 
     val borderColor by animateColorAsState(
-        targetValue = if (isHighlighted) accent.copy(alpha = 0.78f) else Color.Transparent,
+        targetValue = if (isHighlighted) accent.copy(alpha = 0.82f) else Color.Transparent,
         animationSpec = tween(durationMillis = 240),
         label = "scoreHalfBorder_${player.name}",
     )
 
+    // High-contrast typography: pure white when active, crisp light gray when inactive
     val scoreColor by animateColorAsState(
-        targetValue = if (isHighlighted) accent else TextPrimary,
+        targetValue = if (isHighlighted) Color.White else TextScoreInactive,
         animationSpec = tween(durationMillis = 220),
         label = "scoreTextColor_${player.name}",
     )
@@ -211,11 +261,11 @@ private fun ScoreHalf(
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                accent.copy(alpha = 0.22f * glow),
+                                accent.copy(alpha = 0.24f * glow),
                                 Color.Transparent,
                             ),
                             center = Offset(
-                                x = if (mirrorLayout) size.width * 0.75f else size.width * 0.25f,
+                                x = if (mirrorLayout) size.width * 0.78f else size.width * 0.22f,
                                 y = size.height / 2f,
                             ),
                             radius = size.maxDimension * 0.72f,
@@ -224,11 +274,11 @@ private fun ScoreHalf(
                 }
             }
             .border(
-                width = 1.25.dp,
+                width = 1.35.dp,
                 color = borderColor,
                 shape = PillHalfShape,
             )
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -237,31 +287,32 @@ private fun ScoreHalf(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             if (!mirrorLayout) {
-                PieceView(
-                    player = player,
-                    modifier = Modifier.size(20.dp),
-                    isHighlighted = isHighlighted,
-                    strokeWidthFraction = 0.23f,
-                    showDepth = false,
-                )
+                // Left half (X): [Icon X] + [Score X] tightly paired on left, phase indicator toward center
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PieceView(
+                        player = player,
+                        modifier = Modifier.size(20.dp),
+                        isHighlighted = isHighlighted,
+                        strokeWidthFraction = 0.23f,
+                        showDepth = false,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ScoreDigit(
+                        score = score,
+                        color = scoreColor,
+                        playerName = player.name,
+                    )
+                }
+
                 PhaseReserveIndicator(
                     phase = phase,
                     remainingPieces = remainingPieces,
                     accent = accent,
                     isActive = isHighlighted,
-                    playerName = player.name,
-                )
-                ScoreDigit(
-                    score = score,
-                    color = scoreColor,
                     playerName = player.name,
                 )
             } else {
-                ScoreDigit(
-                    score = score,
-                    color = scoreColor,
-                    playerName = player.name,
-                )
+                // Right half (O) mirrored: phase indicator toward center, [Score O] + [Icon O] paired on right
                 PhaseReserveIndicator(
                     phase = phase,
                     remainingPieces = remainingPieces,
@@ -269,13 +320,22 @@ private fun ScoreHalf(
                     isActive = isHighlighted,
                     playerName = player.name,
                 )
-                PieceView(
-                    player = player,
-                    modifier = Modifier.size(20.dp),
-                    isHighlighted = isHighlighted,
-                    strokeWidthFraction = 0.23f,
-                    showDepth = false,
-                )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ScoreDigit(
+                        score = score,
+                        color = scoreColor,
+                        playerName = player.name,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    PieceView(
+                        player = player,
+                        modifier = Modifier.size(20.dp),
+                        isHighlighted = isHighlighted,
+                        strokeWidthFraction = 0.23f,
+                        showDepth = false,
+                    )
+                }
             }
         }
     }
@@ -323,8 +383,8 @@ private fun ScoreDigit(
             Text(
                 text = animatedScore.toString(),
                 style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     fontFeatureSettings = "tnum",
                 ),
                 color = color,
@@ -359,11 +419,11 @@ private fun PhaseReserveIndicator(
                 ) {
                     repeat(GameState.MAX_PIECES_PER_PLAYER) { index ->
                         val isRemaining = index < remainingPieces
-                        val dotColor = if (isRemaining) accent else CellWellTop.copy(alpha = 0.85f)
+                        val dotColor = if (isRemaining) accent else CellWellTop.copy(alpha = 0.90f)
                         val borderColor = if (isRemaining) {
-                            Color.White.copy(alpha = 0.30f)
+                            Color.White.copy(alpha = 0.35f)
                         } else {
-                            SubtleOutline.copy(alpha = 0.85f)
+                            SubtleOutline.copy(alpha = 0.90f)
                         }
 
                         Box(
@@ -371,7 +431,7 @@ private fun PhaseReserveIndicator(
                                 .size(7.dp)
                                 .clip(CircleShape)
                                 .background(dotColor)
-                                .border(width = 0.8.dp, color = borderColor, shape = CircleShape),
+                                .border(width = 0.85.dp, color = borderColor, shape = CircleShape),
                         )
                     }
                 }
@@ -379,8 +439,8 @@ private fun PhaseReserveIndicator(
 
             GamePhase.MOVEMENT -> {
                 SwapArrowsIcon(
-                    tint = if (isActive) accent else TextSecondary.copy(alpha = 0.75f),
-                    modifier = Modifier.size(width = 22.dp, height = 16.dp),
+                    tint = if (isActive) accent else TextSecondary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(width = 21.dp, height = 15.dp),
                 )
             }
         }

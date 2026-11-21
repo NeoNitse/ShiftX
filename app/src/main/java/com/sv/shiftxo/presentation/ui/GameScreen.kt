@@ -71,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sv.shiftxo.domain.model.DrawReason
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
@@ -97,12 +98,13 @@ import com.sv.shiftxo.presentation.ui.theme.TextMuted
 import com.sv.shiftxo.presentation.ui.theme.TextPrimary
 import com.sv.shiftxo.presentation.ui.theme.TextSecondary
 import com.sv.shiftxo.presentation.ui.theme.accentColor
+import com.sv.shiftxo.presentation.ui.theme.containerColor
 import com.sv.shiftxo.presentation.ui.theme.onAccentColor
 import com.sv.shiftxo.presentation.viewmodel.GameViewModel
 
-private val FloatingStatusHeight = 36.dp
-private val StatusToBoardSpacing = 10.dp
-private val ErgonomicBoardTopBias = 16.dp
+private val FloatingStatusHeight = 48.dp
+private val StatusToBoardSpacing = 8.dp
+private val ErgonomicBoardTopBias = 14.dp
 private val BottomZoneHeight = 64.dp
 
 @Composable
@@ -158,6 +160,11 @@ fun GameScreen(
                     soundEngine?.playVictory()
                     hapticEngine?.onVictory()
                 }
+
+                GameFeedbackEvent.RoundDrawn -> {
+                    soundEngine?.playDraw()
+                    hapticEngine?.onDraw()
+                }
             }
         }
     }
@@ -188,7 +195,11 @@ fun GameScreenContent(
     modifier: Modifier = Modifier,
 ) {
     val gameState = uiState.gameState
-    val activeAccent = (gameState.winner ?: gameState.currentPlayer).accentColor()
+    val activeAccent = when {
+        gameState.winner != null -> gameState.winner.accentColor()
+        gameState.isDraw -> Color(0xFF7D92B6)
+        else -> gameState.currentPlayer.accentColor()
+    }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showResetScoresDialog by remember { mutableStateOf(false) }
 
@@ -225,15 +236,17 @@ fun GameScreenContent(
                     ScoreHeader(
                         scoreX = uiState.scoreX,
                         scoreO = uiState.scoreO,
+                        draws = uiState.draws,
                         currentPlayer = gameState.currentPlayer,
                         phase = gameState.phase,
                         winner = gameState.winner,
+                        isDraw = gameState.isDraw,
                         remainingPiecesX = uiState.remainingPiecesX,
                         remainingPiecesO = uiState.remainingPiecesO,
                     )
                 }
 
-                // Protagonist 3x3 board gently lowered (+16.dp) into natural thumb reach
+                // Protagonist 3x3 board gently lowered into natural thumb reach
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
@@ -256,6 +269,11 @@ fun GameScreenContent(
                     ) {
                         FloatingPhaseStatus(
                             gameState = gameState,
+                            activeRemainingPieces = if (gameState.currentPlayer == Player.X) {
+                                uiState.remainingPiecesX
+                            } else {
+                                uiState.remainingPiecesO
+                            },
                             isMovementSelectionActive = uiState.isMovementSelectionActive,
                             showOnboardingHints = uiState.showOnboardingHints,
                         )
@@ -273,9 +291,10 @@ fun GameScreenContent(
                     }
                 }
 
-                // Reserved fixed-height bottom zone (clean during gameplay, reveals button on win without jumping)
+                // Reserved fixed-height bottom zone (clean during gameplay, reveals button on game over without jumping)
                 BottomActionZone(
                     winner = gameState.winner,
+                    isGameOver = gameState.isGameOver,
                     onPlayAgain = onPlayAgain,
                     modifier = Modifier
                         .widthIn(max = 480.dp)
@@ -293,7 +312,7 @@ fun GameScreenContent(
                 },
                 onRequestResetScores = {
                     showSettingsSheet = false
-                    if (uiState.scoreX > 0 || uiState.scoreO > 0) {
+                    if (uiState.scoreX > 0 || uiState.scoreO > 0 || uiState.draws > 0) {
                         showResetScoresDialog = true
                     } else {
                         onResetScores()
@@ -538,8 +557,10 @@ private fun TuneSettingsIcon(
 
 private data class PhaseStatusUiKey(
     val winner: Player?,
+    val drawReason: DrawReason?,
     val currentPlayer: Player,
     val phase: GamePhase,
+    val activeRemainingPieces: Int,
     val isSelectionActive: Boolean,
     val showOnboardingHints: Boolean,
 )
@@ -547,6 +568,7 @@ private data class PhaseStatusUiKey(
 @Composable
 private fun FloatingPhaseStatus(
     gameState: GameState,
+    activeRemainingPieces: Int,
     isMovementSelectionActive: Boolean,
     showOnboardingHints: Boolean,
     modifier: Modifier = Modifier,
@@ -559,8 +581,10 @@ private fun FloatingPhaseStatus(
 
     val statusKey = PhaseStatusUiKey(
         winner = gameState.winner,
+        drawReason = gameState.drawReason,
         currentPlayer = gameState.currentPlayer,
         phase = gameState.phase,
+        activeRemainingPieces = activeRemainingPieces,
         isSelectionActive = isMovementSelectionActive,
         showOnboardingHints = showOnboardingHints,
     )
@@ -574,19 +598,27 @@ private fun FloatingPhaseStatus(
         AnimatedContent(
             targetState = statusKey,
             transitionSpec = {
-                fadeIn(tween(200)) togetherWith fadeOut(tween(160))
+                (fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220))) togetherWith
+                    fadeOut(tween(150))
             },
             label = "floatingPhaseStatusTransition",
         ) { state ->
             when {
                 state.winner != null -> {
+                    val winAccent = state.winner.accentColor()
+                    val pillShape = RoundedCornerShape(50)
                     Row(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .background(state.winner.containerColor().copy(alpha = 0.88f))
+                            .border(1.25.dp, winAccent.copy(alpha = 0.82f), pillShape)
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
                         PieceView(
                             player = state.winner,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(19.dp),
                             isHighlighted = true,
                             strokeWidthFraction = 0.24f,
                             showDepth = false,
@@ -594,9 +626,41 @@ private fun FloatingPhaseStatus(
                         Text(
                             text = "¡${state.winner.name} gana la ronda!",
                             style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.2).sp,
                             ),
-                            color = state.winner.accentColor(),
+                            color = winAccent,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
+                state.drawReason != null -> {
+                    val subtitle = when (state.drawReason) {
+                        DrawReason.THREEFOLD_REPETITION -> "Posición repetida"
+                        DrawReason.MOVE_LIMIT -> "Límite de jugadas"
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = "¡Empate!",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.2).sp,
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -605,9 +669,14 @@ private fun FloatingPhaseStatus(
 
                 state.showOnboardingHints -> {
                     val statusText = when {
-                        state.phase == GamePhase.PLACEMENT -> "Colocar ficha"
-                        state.isSelectionActive -> "Mover ficha · Elige casilla"
-                        else -> "Mover ficha · Toca una pieza"
+                        state.phase == GamePhase.PLACEMENT -> when (state.activeRemainingPieces) {
+                            3 -> "Coloca 3 fichas"
+                            2 -> "Coloca 2 más"
+                            else -> "Coloca 1 más"
+                        }
+
+                        state.isSelectionActive -> "Elige cualquier casilla vacía"
+                        else -> "Toca o arrastra una ficha"
                     }
 
                     Row(
@@ -623,9 +692,9 @@ private fun FloatingPhaseStatus(
                         Text(
                             text = statusText,
                             style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                             ),
-                            color = TextPrimary.copy(alpha = 0.88f),
+                            color = TextPrimary.copy(alpha = 0.92f),
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -644,16 +713,23 @@ private fun FloatingPhaseStatus(
 @Composable
 private fun BottomActionZone(
     winner: Player?,
+    isGameOver: Boolean,
     onPlayAgain: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var lastWinner by remember { mutableStateOf(Player.X) }
-    if (winner != null) {
-        lastWinner = winner
+    var lastContainerColor by remember { mutableStateOf(PlayerXColor) }
+    var lastContentColor by remember { mutableStateOf(Player.X.onAccentColor()) }
+
+    if (isGameOver) {
+        if (winner != null) {
+            lastContainerColor = winner.accentColor()
+            lastContentColor = winner.onAccentColor()
+        } else {
+            lastContainerColor = Color(0xFFE6ECF7)
+            lastContentColor = Color(0xFF0E131D)
+        }
     }
 
-    val buttonAccent = lastWinner.accentColor()
-    val buttonContentColor = lastWinner.onAccentColor()
     val buttonShape = RoundedCornerShape(16.dp)
 
     Box(
@@ -661,7 +737,7 @@ private fun BottomActionZone(
         contentAlignment = Alignment.Center,
     ) {
         AnimatedVisibility(
-            visible = winner != null,
+            visible = isGameOver,
             enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.92f, animationSpec = tween(240)),
             exit = fadeOut(tween(170)) + scaleOut(targetScale = 0.92f, animationSpec = tween(170)),
         ) {
@@ -673,13 +749,13 @@ private fun BottomActionZone(
                     .shadow(
                         elevation = 12.dp,
                         shape = buttonShape,
-                        ambientColor = buttonAccent,
-                        spotColor = buttonAccent,
+                        ambientColor = lastContainerColor,
+                        spotColor = lastContainerColor,
                     ),
                 shape = buttonShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = buttonAccent,
-                    contentColor = buttonContentColor,
+                    containerColor = lastContainerColor,
+                    contentColor = lastContentColor,
                 ),
             ) {
                 Text(
@@ -1059,8 +1135,46 @@ private fun GameScreenVictoryPreview() {
                 pieces = gameState.toUiPieces(),
                 scoreX = 4,
                 scoreO = 2,
+                draws = 1,
                 isSoundEnabled = false,
                 completedRounds = 2,
+            ),
+            onCellTap = {},
+            onPlayAgain = {},
+            onResetScores = {},
+            onToggleSound = {},
+        )
+    }
+}
+
+@Preview(
+    name = "4. Estado de empate",
+    showBackground = true,
+    backgroundColor = 0xFF0C0E13,
+)
+@Composable
+private fun GameScreenDrawPreview() {
+    val gameState = GameState(
+        board = listOf(
+            Player.X, Player.O, Player.O,
+            Player.O, Player.X, Player.X,
+            null, null, null,
+        ),
+        currentPlayer = Player.X,
+        phase = GamePhase.MOVEMENT,
+        drawReason = DrawReason.THREEFOLD_REPETITION,
+        shiftMovesCount = 8,
+    )
+    ShiftXOTheme {
+        GameScreenContent(
+            uiState = GameUiState(
+                gameState = gameState,
+                pieces = gameState.toUiPieces(),
+                scoreX = 2,
+                scoreO = 2,
+                draws = 1,
+                isSoundEnabled = true,
+                completedRounds = 3,
             ),
             onCellTap = {},
             onPlayAgain = {},

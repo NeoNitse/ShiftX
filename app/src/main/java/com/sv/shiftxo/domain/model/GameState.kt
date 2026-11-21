@@ -7,6 +7,9 @@ data class GameState(
     val selectedCellIndex: Int? = null,
     val winner: Player? = null,
     val winningLine: List<Int> = emptyList(),
+    val drawReason: DrawReason? = null,
+    val shiftMovesCount: Int = 0,
+    val positionHistory: Map<String, Int> = emptyMap(),
     val gameMode: GameMode = GameMode.LOCAL_PVP,
 ) {
     init {
@@ -19,15 +22,23 @@ data class GameState(
         require(winningLine.isEmpty() || winningLine.size == MAX_PIECES_PER_PLAYER) {
             "winningLine must be empty or contain $MAX_PIECES_PER_PLAYER indices, got ${winningLine.size}."
         }
+        require(shiftMovesCount >= 0) {
+            "shiftMovesCount must be non-negative, got $shiftMovesCount."
+        }
     }
 
+    val isDraw: Boolean
+        get() = drawReason != null
+
     val isGameOver: Boolean
-        get() = winner != null
+        get() = winner != null || isDraw
 
     fun piecesCountFor(player: Player): Int = board.count { it == player }
 
     companion object {
         const val BOARD_SIZE = 9
         const val MAX_PIECES_PER_PLAYER = 3
+        const val MAX_SHIFT_MOVES = 30
+        const val REPETITION_DRAW_THRESHOLD = 3
     }
 }

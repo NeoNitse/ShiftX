@@ -9,21 +9,23 @@ val SurfaceElevated = Color(0xFF161A23)
 val SurfaceElevatedTop = Color(0xFF1C212C)
 val SurfaceElevatedBottom = Color(0xFF131720)
 
-// Matte physical board chassis
-val BoardSurface = Color(0xFF141820)
-val BoardSurfaceTop = Color(0xFF1D222D)
-val BoardSurfaceBottom = Color(0xFF10131A)
-val BoardRimHighlight = Color(0xFF394154)
+// Matte physical board chassis (deep obsidian contrast frame)
+val BoardSurface = Color(0xFF10131B)
+val BoardSurfaceTop = Color(0xFF161B25)
+val BoardSurfaceBottom = Color(0xFF0B0E15)
+val BoardRimHighlight = Color(0xFF3A4357)
 val BoardRimShadow = Color(0xFF171B24)
 val BoardRimBorder = Color(0xFF282F3D)
 
-// Recessed tactile board wells
-val CellSurface = Color(0xFF12161E)
-val CellWellTop = Color(0xFF0A0D12)
-val CellWellBottom = Color(0xFF171C26)
-val CellSurfaceHighlight = Color(0xFF1A202B)
-val CellBorder = Color(0xFF262D3B)
-val CellBottomLipHighlight = Color(0x1FFFFFFF)
+// Tactile graphite-slate board cells (crisp contrast against matte obsidian chassis)
+val CellSurface = Color(0xFF1E2534)
+val CellWellTop = Color(0xFF1A202E)
+val CellWellBottom = Color(0xFF242C3E)
+val CellSurfaceHighlight = Color(0xFF263044)
+val CellBorder = Color(0xFF39445C)
+val CellIdleRimTop = Color(0xFF3A455E)
+val CellIdleRimBottom = Color(0xFF4F5D7A)
+val CellBottomLipHighlight = Color(0x36DCE8FF)
 
 // Player X — vibrant emerald tactile resin
 val PlayerXColor = Color(0xFF2EE58D)
@@ -42,11 +44,12 @@ val PlayerOContainer = Color(0xFF2F2612)
 val PlayerOOnAccent = Color(0xFF241A02)
 
 // Typography & chrome
-val TextPrimary = Color(0xFFF4F6FA)
-val TextSecondary = Color(0xFF9BA4B5)
-val TextMuted = Color(0xFF667085)
-val SubtleOutline = Color(0xFF2B3242)
-val CardTopRim = Color(0x1AFFFFFF)
+val TextPrimary = Color(0xFFF6F8FC)
+val TextScoreInactive = Color(0xFFD6DDE9)
+val TextSecondary = Color(0xFFA2ACC0)
+val TextMuted = Color(0xFF6F7A91)
+val SubtleOutline = Color(0xFF2E3648)
+val CardTopRim = Color(0x1FFFFFFF)
 
 fun Player.accentColor(): Color = when (this) {
     Player.X -> PlayerXColor
