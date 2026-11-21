@@ -56,18 +56,28 @@ fun ShiftActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    minWidth: Dp = 196.dp,
+    maxWidth: Dp = 232.dp,
+    horizontalPadding: Dp = 28.dp,
+    enabled: Boolean = true,
     icon: (@Composable (tint: Color) -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val pressScaleState = animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1f,
+        targetValue = if (isPressed && enabled) 0.96f else 1f,
         animationSpec = spring(
             dampingRatio = 0.65f,
             stiffness = Spring.StiffnessMedium,
         ),
         label = "shiftActionButtonPressScale",
+    )
+
+    val enabledAlphaState = animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.45f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 180),
+        label = "shiftActionButtonEnabledAlpha",
     )
 
     val buttonHeight = if (compact) 46.dp else 50.dp
@@ -79,6 +89,7 @@ fun ShiftActionButton(
                 val s = pressScaleState.value
                 scaleX = s
                 scaleY = s
+                alpha = enabledAlphaState.value
             }
             .drawBehind {
                 // Soft, GPU-friendly diffuse outer halo (no Modifier.blur)
@@ -101,7 +112,7 @@ fun ShiftActionButton(
                 }
             }
             .wrapContentWidth()
-            .widthIn(min = 196.dp, max = 232.dp)
+            .widthIn(min = minWidth, max = maxWidth)
             .height(buttonHeight)
             .clip(CircleShape)
             .background(GlassBaseDark.copy(alpha = 0.90f))
@@ -139,15 +150,16 @@ fun ShiftActionButton(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(horizontal = 28.dp),
+            .padding(horizontal = horizontalPadding),
         contentAlignment = Alignment.Center,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (icon != null) {
                 icon(iconTint)
@@ -160,6 +172,98 @@ fun ShiftActionButton(
                     letterSpacing = 0.4.sp,
                 ),
                 color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+fun ShiftSecondaryCapsuleButton(
+    text: String,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: (@Composable (tint: Color) -> Unit)? = null,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val pressScaleState = animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.95f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.65f,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "shiftSecondaryButtonPressScale",
+    )
+
+    val enabledAlphaState = animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.42f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 180),
+        label = "shiftSecondaryButtonEnabledAlpha",
+    )
+
+    val iconTint = lerp(accentColor, Color.White, 0.22f)
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                val s = pressScaleState.value
+                scaleX = s
+                scaleY = s
+                alpha = enabledAlphaState.value
+            }
+            .wrapContentWidth()
+            .widthIn(min = 108.dp, max = 144.dp)
+            .height(46.dp)
+            .clip(CircleShape)
+            .background(GlassBaseDark.copy(alpha = 0.88f))
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = 0.14f),
+                        accentColor.copy(alpha = 0.05f),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = 0.58f),
+                        accentColor.copy(alpha = 0.22f),
+                    ),
+                ),
+                shape = CircleShape,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            if (icon != null) {
+                icon(iconTint)
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.2.sp,
+                ),
+                color = Color.White.copy(alpha = 0.94f),
                 maxLines = 1,
                 softWrap = false,
             )

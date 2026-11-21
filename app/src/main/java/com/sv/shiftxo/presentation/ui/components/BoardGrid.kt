@@ -124,6 +124,8 @@ fun BoardGrid(
     onDragInvalidDrop: () -> Unit,
     modifier: Modifier = Modifier,
     isInputEnabled: Boolean = true,
+    showValidMoveHints: Boolean = true,
+    showVictoryParticles: Boolean = true,
     replayTrigger: Int = 0,
     choreographyCallbacks: BoardChoreographyCallbacks = BoardChoreographyCallbacks(),
 ) {
@@ -219,11 +221,13 @@ fun BoardGrid(
     }
 
     val isDraggingActive = draggingPieceId != null
-    val hasAvailableDestinations = !gameState.isGameOver &&
+    val hasAvailableDestinations = showValidMoveHints &&
+        !gameState.isGameOver &&
         gameState.phase == GamePhase.MOVEMENT &&
         (gameState.selectedCellIndex != null || isDraggingActive)
 
-    val isAwaitingMovementSelection = !gameState.isGameOver &&
+    val isAwaitingMovementSelection = showValidMoveHints &&
+        !gameState.isGameOver &&
         gameState.phase == GamePhase.MOVEMENT &&
         gameState.selectedCellIndex == null &&
         !isDraggingActive
@@ -838,15 +842,17 @@ fun BoardGrid(
                             .fillMaxSize()
                             .zIndex(10f),
                     )
-                    VictoryParticlesOverlay(
-                        winner = winner,
-                        winningCenters = winningCenters,
-                        cellSizePx = cellSizePx,
-                        playKey = celebrationPlayKey,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(11f),
-                    )
+                    if (showVictoryParticles) {
+                        VictoryParticlesOverlay(
+                            winner = winner,
+                            winningCenters = winningCenters,
+                            cellSizePx = cellSizePx,
+                            playKey = celebrationPlayKey,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(11f),
+                        )
+                    }
                 }
             }
         }

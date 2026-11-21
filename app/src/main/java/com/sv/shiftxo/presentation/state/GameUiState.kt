@@ -30,6 +30,8 @@ data class GameUiState(
     val startingPlayer: Player = Player.X,
     val isCpuThinking: Boolean = false,
     val seriesWinner: Player? = null,
+    val seriesRoundsPlayed: Int = 0,
+    val seriesTotalMoves: Int = 0,
     val isSoundEnabled: Boolean = true,
     val completedRounds: Int = 0,
 ) {

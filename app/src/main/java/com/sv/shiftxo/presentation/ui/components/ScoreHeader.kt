@@ -73,11 +73,12 @@ import com.sv.shiftxo.presentation.ui.theme.CellWellTop
 import com.sv.shiftxo.presentation.ui.theme.SubtleOutline
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedBottom
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedTop
-import com.sv.shiftxo.presentation.ui.theme.TextMuted
+import com.sv.shiftxo.presentation.ui.theme.TextHudBright
 import com.sv.shiftxo.presentation.ui.theme.TextScoreInactive
 import com.sv.shiftxo.presentation.ui.theme.TextSecondary
 import com.sv.shiftxo.presentation.ui.theme.accentColor
 import com.sv.shiftxo.presentation.ui.theme.containerColor
+import com.sv.shiftxo.presentation.ui.theme.highlightColor
 
 private val PillOuterShape = RoundedCornerShape(20.dp)
 private val PillHalfShape = RoundedCornerShape(16.dp)
@@ -350,10 +351,13 @@ private fun ScoreHalf(
                         showDepth = false,
                     )
                     Spacer(modifier = Modifier.width(7.dp))
-                    ScoreDigitWithGoal(
+                    ScoreDigitWithGems(
                         score = score,
                         targetWins = targetWins,
                         color = scoreColor,
+                        accent = accent,
+                        highlight = player.highlightColor(),
+                        gemsBeforeScore = false,
                         playerName = player.name,
                     )
                 }
@@ -366,7 +370,7 @@ private fun ScoreHalf(
                     playerName = player.name,
                 )
             } else {
-                // Right half (O) mirrored: phase indicator toward center, [Score O] + [Icon O / CPU] on right
+                // Right half (O) mirrored: phase indicator toward center, [Gems + Score O] + [Icon O / CPU] on right
                 PhaseReserveIndicator(
                     phase = phase,
                     remainingPieces = remainingPieces,
@@ -376,10 +380,13 @@ private fun ScoreHalf(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ScoreDigitWithGoal(
+                    ScoreDigitWithGems(
                         score = score,
                         targetWins = targetWins,
                         color = scoreColor,
+                        accent = accent,
+                        highlight = player.highlightColor(),
+                        gemsBeforeScore = true,
                         playerName = player.name,
                     )
                     Spacer(modifier = Modifier.width(7.dp))
@@ -398,16 +405,16 @@ private fun ScoreHalf(
                             Text(
                                 text = "CPU",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 8.5.sp,
+                                    fontSize = 9.sp,
                                     lineHeight = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 0.4.sp,
                                 ),
-                                color = if (isHighlighted) accent else TextSecondary,
+                                color = if (isHighlighted) accent else TextHudBright,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.graphicsLayer {
-                                    alpha = 0.72f + 0.28f * thinkingPulseProvider()
+                                    alpha = 0.80f + 0.20f * thinkingPulseProvider()
                                 },
                             )
                         }
@@ -419,10 +426,13 @@ private fun ScoreHalf(
 }
 
 @Composable
-private fun ScoreDigitWithGoal(
+private fun ScoreDigitWithGems(
     score: Int,
     targetWins: Int?,
     color: Color,
+    accent: Color,
+    highlight: Color,
+    gemsBeforeScore: Boolean,
     playerName: String,
 ) {
     val bounceScale = remember(playerName) { Animatable(1f) }
@@ -443,9 +453,19 @@ private fun ScoreDigitWithGoal(
     }
 
     Row(
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (gemsBeforeScore && targetWins != null) {
+            SeriesProgressGems(
+                wins = score,
+                targetWins = targetWins,
+                accent = accent,
+                highlight = highlight,
+                reverseFill = true,
+            )
+        }
+
         Box(
             modifier = Modifier.graphicsLayer {
                 val scale = bounceScale.value
@@ -476,18 +496,51 @@ private fun ScoreDigitWithGoal(
             }
         }
 
-        if (targetWins != null) {
-            Text(
-                text = "/$targetWins",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = TextMuted,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(bottom = 3.dp),
+        if (!gemsBeforeScore && targetWins != null) {
+            SeriesProgressGems(
+                wins = score,
+                targetWins = targetWins,
+                accent = accent,
+                highlight = highlight,
+                reverseFill = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SeriesProgressGems(
+    wins: Int,
+    targetWins: Int,
+    accent: Color,
+    highlight: Color,
+    reverseFill: Boolean,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (i in 0 until targetWins) {
+            val logicalIndex = if (reverseFill) targetWins - 1 - i else i
+            val isLit = logicalIndex < wins
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isLit) {
+                            Brush.verticalGradient(colors = listOf(highlight, accent))
+                        } else {
+                            Brush.verticalGradient(
+                                colors = listOf(CellWellTop, CellWellTop.copy(alpha = 0.85f)),
+                            )
+                        },
+                    )
+                    .border(
+                        width = 0.85.dp,
+                        color = if (isLit) Color.White.copy(alpha = 0.55f) else SubtleOutline,
+                        shape = CircleShape,
+                    ),
             )
         }
     }

@@ -26,6 +26,7 @@ class ShiftSoundEngine(context: Context) {
         MOVE("shiftxo_sfx_move.wav"),
         INVALID("shiftxo_sfx_invalid.wav"),
         VICTORY("shiftxo_sfx_victory.wav"),
+        DEFEAT("shiftxo_sfx_defeat.wav"),
         DRAW("shiftxo_sfx_draw.wav"),
     }
 
@@ -64,6 +65,7 @@ class ShiftSoundEngine(context: Context) {
             prepareSound(SoundKey.MOVE, synthesizeMove())
             prepareSound(SoundKey.INVALID, synthesizeInvalid())
             prepareSound(SoundKey.VICTORY, synthesizeVictory())
+            prepareSound(SoundKey.DEFEAT, synthesizeDefeat())
             prepareSound(SoundKey.DRAW, synthesizeDraw())
         }
     }
@@ -86,6 +88,10 @@ class ShiftSoundEngine(context: Context) {
 
     fun playVictory() {
         play(key = SoundKey.VICTORY, volume = 0.92f, rate = 1.0f)
+    }
+
+    fun playDefeat() {
+        play(key = SoundKey.DEFEAT, volume = 0.80f, rate = 1.0f)
     }
 
     fun playDraw() {
@@ -257,6 +263,37 @@ class ShiftSoundEngine(context: Context) {
             }
 
             samples[i] = floatToPcm16(mix * smoothTail(i, count, tailMs = 14.0) * 0.78)
+        }
+        return samples
+    }
+
+    // 6. Warm, gentle descending minor cadence for CPU defeat (~340 ms, soft & never harsh)
+    private fun synthesizeDefeat(): ShortArray {
+        val durationSec = 0.340
+        val count = (SAMPLE_RATE * durationSec).toInt()
+        val samples = ShortArray(count)
+
+        val notes = listOf(
+            Triple(329.63, 0.000, 0.44), // E4
+            Triple(293.66, 0.095, 0.44), // D4
+            Triple(246.94, 0.195, 0.50), // B3
+        )
+
+        for (i in 0 until count) {
+            val t = i.toDouble() / SAMPLE_RATE
+            var mix = 0.0
+
+            for ((freq, startSec, amp) in notes) {
+                val localT = t - startSec
+                if (localT >= 0.0) {
+                    val env = smoothAttack(localT, 0.005) * exp(-localT * 11.0)
+                    val body = sin(TWO_PI * freq * localT)
+                    val warmSub = sin(TWO_PI * (freq * 0.5) * localT) * 0.22 * exp(-localT * 14.0)
+                    mix += (body + warmSub) * env * amp
+                }
+            }
+
+            samples[i] = floatToPcm16(mix * smoothTail(i, count, tailMs = 18.0) * 0.76)
         }
         return samples
     }

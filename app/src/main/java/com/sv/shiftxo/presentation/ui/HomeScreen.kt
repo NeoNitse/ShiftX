@@ -26,11 +26,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +51,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,9 +78,10 @@ import com.sv.shiftxo.presentation.ui.theme.PlayerXColor
 import com.sv.shiftxo.presentation.ui.theme.PlayerXContainer
 import com.sv.shiftxo.presentation.ui.theme.ShiftXOTheme
 import com.sv.shiftxo.presentation.ui.theme.SubtleOutline
+import com.sv.shiftxo.presentation.ui.theme.SurfaceElevated
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedBottom
 import com.sv.shiftxo.presentation.ui.theme.SurfaceElevatedTop
-import com.sv.shiftxo.presentation.ui.theme.TextMuted
+import com.sv.shiftxo.presentation.ui.theme.TextHudBright
 import com.sv.shiftxo.presentation.ui.theme.TextPrimary
 import com.sv.shiftxo.presentation.ui.theme.TextSecondary
 
@@ -85,6 +94,7 @@ fun HomeScreen(
     var selectedMode by remember(initialConfig) { mutableStateOf(initialConfig.mode) }
     var selectedDifficulty by remember(initialConfig) { mutableStateOf(initialConfig.cpuDifficulty) }
     var selectedSeries by remember(initialConfig) { mutableStateOf(initialConfig.series) }
+    var showHowToPlayDialog by remember { mutableStateOf(false) }
 
     val activeAccent = if (selectedMode == GameMode.VS_CPU) PlayerXColor else PlayerOColor
     val animatedCtaAccent by animateColorAsState(
@@ -107,9 +117,19 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // Discreet top-right "Cómo jugar" pill
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 440.dp)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    HomeHelpPill(onClick = { showHowToPlayDialog = true })
+                }
+
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -119,7 +139,7 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     HomeBrandHero()
 
@@ -232,6 +252,190 @@ fun HomeScreen(
                 }
             }
         }
+
+        if (showHowToPlayDialog) {
+            HomeHowToPlayDialog(onDismiss = { showHowToPlayDialog = false })
+        }
+    }
+}
+
+@Composable
+private fun HomeHelpPill(onClick: () -> Unit) {
+    val pillShape = CircleShape
+    Row(
+        modifier = Modifier
+            .clip(pillShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        SurfaceElevatedTop.copy(alpha = 0.78f),
+                        SurfaceElevatedBottom.copy(alpha = 0.86f),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(CardTopRim, SubtleOutline.copy(alpha = 0.90f)),
+                ),
+                shape = pillShape,
+            )
+            .semantics { contentDescription = "Cómo jugar" }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(16.dp)
+                .clip(CircleShape)
+                .border(1.2.dp, TextHudBright, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "?",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = TextHudBright,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        Text(
+            text = "Cómo jugar",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = TextHudBright,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun HomeHowToPlayDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceElevated,
+        titleContentColor = Color.White,
+        textContentColor = TextHudBright,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Cómo jugar a ShiftXO",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                HowToPlayBullet(
+                    badge = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            repeat(3) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(PlayerXColor),
+                                )
+                            }
+                        }
+                    },
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
+                            append("1. Coloca tus 3 fichas: ")
+                        }
+                        append("alterna turnos hasta poner tus 3 piezas en el tablero.")
+                    },
+                )
+
+                HowToPlayBullet(
+                    badge = {
+                        Text(
+                            text = "⇄",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = PlayerOColor,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
+                            append("2. Fase Shift: ")
+                        }
+                        append("toca o arrastra una de tus fichas; ")
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
+                            append("puedes deslizar tu ficha a cualquier casilla vacía (no solo las adyacentes)")
+                        }
+                        append(".")
+                    },
+                )
+
+                HowToPlayBullet(
+                    badge = {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(PlayerXColor),
+                        )
+                    },
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
+                            append("3. Gana con 3 en línea: ")
+                        }
+                        append("horizontal, vertical o diagonal antes que tu rival.")
+                    },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = "Entendido",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = PlayerXColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun HowToPlayBullet(
+    badge: @Composable () -> Unit,
+    text: androidx.compose.ui.text.AnnotatedString,
+) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 26.dp, height = 22.dp)
+                .padding(top = 2.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            badge()
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextHudBright,
+        )
     }
 }
 
@@ -280,7 +484,7 @@ private fun HomeBrandHero() {
             Text(
                 text = "⇄",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = TextMuted,
+                color = TextHudBright,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -323,7 +527,7 @@ private fun HomeBrandHero() {
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.3.sp,
             ),
-            color = TextSecondary,
+            color = TextHudBright,
             maxLines = 1,
             softWrap = false,
         )
@@ -409,8 +613,10 @@ private fun ModeCard(
                 )
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isSelected) accent.copy(alpha = 0.92f) else TextMuted,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                    ),
+                    color = if (isSelected) accent.copy(alpha = 0.96f) else TextSecondary,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -592,7 +798,7 @@ private fun HomeScreenVsCpuPreview() {
         HomeScreen(
             initialConfig = MatchConfig(
                 mode = GameMode.VS_CPU,
-                cpuDifficulty = CpuDifficulty.MEDIUM,
+                cpuDifficulty = CpuDifficulty.EASY,
                 series = MatchSeries.BEST_OF_3,
             ),
             onPlayClick = {},

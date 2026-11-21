@@ -45,9 +45,10 @@ val PlayerOOnAccent = Color(0xFF241A02)
 
 // Typography & chrome
 val TextPrimary = Color(0xFFF6F8FC)
+val TextHudBright = Color(0xFFCBD5E1)
 val TextScoreInactive = Color(0xFFD6DDE9)
-val TextSecondary = Color(0xFFA2ACC0)
-val TextMuted = Color(0xFF6F7A91)
+val TextSecondary = Color(0xFFB8C4D4)
+val TextMuted = Color(0xFF8E9BB0)
 val SubtleOutline = Color(0xFF2E3648)
 val CardTopRim = Color(0x1FFFFFFF)
 

@@ -56,6 +56,18 @@ class ShiftHapticEngine(context: Context) {
         }
     }
 
+    fun onDefeat() {
+        vibrateSafely { vib ->
+            val timings = longArrayOf(0L, 35L, 55L, 22L)
+            val effect = if (vib.hasAmplitudeControl()) {
+                VibrationEffect.createWaveform(timings, intArrayOf(0, 150, 0, 75), -1)
+            } else {
+                VibrationEffect.createWaveform(timings, -1)
+            }
+            vib.vibrate(effect)
+        }
+    }
+
     fun onDraw() {
         vibrateSafely { vib ->
             val timings = longArrayOf(0L, 18L, 55L, 18L)

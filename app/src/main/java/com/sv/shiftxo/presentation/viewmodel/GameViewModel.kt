@@ -1,6 +1,7 @@
 package com.sv.shiftxo.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
+import com.sv.shiftxo.domain.model.CpuDifficulty
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
@@ -88,12 +89,18 @@ class GameViewModel(
                 startingPlayer = Player.X,
                 isCpuThinking = false,
                 seriesWinner = null,
+                seriesRoundsPlayed = 0,
+                seriesTotalMoves = 0,
             )
         }
     }
 
     fun onRematchSeries() {
         startNewMatch(_uiState.value.matchConfig)
+    }
+
+    fun startSeriesWithDifficulty(difficulty: CpuDifficulty) {
+        startNewMatch(_uiState.value.matchConfig.copy(cpuDifficulty = difficulty))
     }
 
     fun onExitToHome() {
@@ -177,7 +184,8 @@ class GameViewModel(
             eventsToEmit = buildList {
                 add(GameFeedbackEvent.PieceMoved(nextMoveStep))
                 if (newWinner != null) {
-                    add(GameFeedbackEvent.RoundWon(newWinner))
+                    val isCpuDefeat = current.matchConfig.mode == GameMode.VS_CPU && newWinner == Player.O
+                    add(if (isCpuDefeat) GameFeedbackEvent.RoundLost else GameFeedbackEvent.RoundWon(newWinner))
                 } else if (isDrawEnded) {
                     add(GameFeedbackEvent.RoundDrawn)
                 }
@@ -191,6 +199,7 @@ class GameViewModel(
                 scoreX = newScoreX,
                 scoreO = newScoreO,
             )
+            val roundEnded = newWinner != null || isDrawEnded
 
             val recordedLastMove = syncResult.movedPieceId?.let { pieceId ->
                 syncResult.landingPulse?.let { landing ->
@@ -213,7 +222,9 @@ class GameViewModel(
                 scoreO = newScoreO,
                 draws = if (isDrawEnded) current.draws + 1 else current.draws,
                 seriesWinner = seriesWinner,
-                completedRounds = if (newWinner != null || isDrawEnded) {
+                seriesRoundsPlayed = if (roundEnded) current.seriesRoundsPlayed + 1 else current.seriesRoundsPlayed,
+                seriesTotalMoves = current.seriesTotalMoves + 1,
+                completedRounds = if (roundEnded) {
                     current.completedRounds + 1
                 } else {
                     current.completedRounds
@@ -271,6 +282,8 @@ class GameViewModel(
                 startingPlayer = Player.X,
                 isCpuThinking = false,
                 seriesWinner = null,
+                seriesRoundsPlayed = 0,
+                seriesTotalMoves = 0,
             )
         }
     }
@@ -348,7 +361,8 @@ class GameViewModel(
                     add(GameFeedbackEvent.PiecePlaced(nextMoveStep))
                 }
                 if (newWinner != null) {
-                    add(GameFeedbackEvent.RoundWon(newWinner))
+                    val isCpuDefeat = current.matchConfig.mode == GameMode.VS_CPU && newWinner == Player.O
+                    add(if (isCpuDefeat) GameFeedbackEvent.RoundLost else GameFeedbackEvent.RoundWon(newWinner))
                 } else if (isDrawEnded) {
                     add(GameFeedbackEvent.RoundDrawn)
                 }
@@ -362,6 +376,7 @@ class GameViewModel(
                 scoreX = newScoreX,
                 scoreO = newScoreO,
             )
+            val roundEnded = newWinner != null || isDrawEnded
 
             val recordedLastMove = syncResult.movedPieceId?.let { pieceId ->
                 LastMove(
@@ -382,7 +397,9 @@ class GameViewModel(
                 scoreO = newScoreO,
                 draws = if (isDrawEnded) current.draws + 1 else current.draws,
                 seriesWinner = seriesWinner,
-                completedRounds = if (newWinner != null || isDrawEnded) {
+                seriesRoundsPlayed = if (roundEnded) current.seriesRoundsPlayed + 1 else current.seriesRoundsPlayed,
+                seriesTotalMoves = current.seriesTotalMoves + 1,
+                completedRounds = if (roundEnded) {
                     current.completedRounds + 1
                 } else {
                     current.completedRounds
