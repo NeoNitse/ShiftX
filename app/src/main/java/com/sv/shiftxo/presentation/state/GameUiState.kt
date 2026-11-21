@@ -14,6 +14,7 @@ data class LandingPulse(
     val cellIndex: Int,
     val player: Player,
     val isMove: Boolean,
+    val isDragDrop: Boolean = false,
     val sequence: Int,
 )
 

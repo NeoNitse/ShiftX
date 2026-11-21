@@ -101,31 +101,31 @@ half4 main(float2 fragCoord) {
 
 @Composable
 fun ReactiveBoardSurface(
-    lightPos: Offset,
-    lightIntensity: Float,
+    lightPosProvider: () -> Offset,
+    lightIntensityProvider: () -> Float,
     lightColor: Color,
     rippleOrigin: Offset,
-    rippleProgress: Float,
+    rippleProgressProvider: () -> Float,
     rippleColor: Color,
     modifier: Modifier = Modifier,
 ) {
     if (isAgslSupported() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         AgslReactiveBoardSurface(
-            lightPos = lightPos,
-            lightIntensity = lightIntensity,
+            lightPosProvider = lightPosProvider,
+            lightIntensityProvider = lightIntensityProvider,
             lightColor = lightColor,
             rippleOrigin = rippleOrigin,
-            rippleProgress = rippleProgress,
+            rippleProgressProvider = rippleProgressProvider,
             rippleColor = rippleColor,
             modifier = modifier,
         )
     } else {
         FallbackReactiveBoardSurface(
-            lightPos = lightPos,
-            lightIntensity = lightIntensity,
+            lightPosProvider = lightPosProvider,
+            lightIntensityProvider = lightIntensityProvider,
             lightColor = lightColor,
             rippleOrigin = rippleOrigin,
-            rippleProgress = rippleProgress,
+            rippleProgressProvider = rippleProgressProvider,
             rippleColor = rippleColor,
             modifier = modifier,
         )
@@ -135,11 +135,11 @@ fun ReactiveBoardSurface(
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
 private fun AgslReactiveBoardSurface(
-    lightPos: Offset,
-    lightIntensity: Float,
+    lightPosProvider: () -> Offset,
+    lightIntensityProvider: () -> Float,
     lightColor: Color,
     rippleOrigin: Offset,
-    rippleProgress: Float,
+    rippleProgressProvider: () -> Float,
     rippleColor: Color,
     modifier: Modifier = Modifier,
 ) {
@@ -151,6 +151,10 @@ private fun AgslReactiveBoardSurface(
             .drawWithCache {
                 val shaderBrush = ShaderBrush(shader)
                 onDrawBehind {
+                    val lightPos = lightPosProvider()
+                    val lightIntensity = lightIntensityProvider()
+                    val rippleProgress = rippleProgressProvider()
+
                     shader.setFloatUniform("resolution", size.width, size.height)
                     shader.setFloatUniform("lightPos", lightPos.x, lightPos.y)
                     shader.setFloatUniform("lightIntensity", lightIntensity)
@@ -176,16 +180,19 @@ private fun AgslReactiveBoardSurface(
 
 @Composable
 private fun FallbackReactiveBoardSurface(
-    lightPos: Offset,
-    lightIntensity: Float,
+    lightPosProvider: () -> Offset,
+    lightIntensityProvider: () -> Float,
     lightColor: Color,
     rippleOrigin: Offset,
-    rippleProgress: Float,
+    rippleProgressProvider: () -> Float,
     rippleColor: Color,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier.fillMaxSize()) {
         val minDim = size.minDimension.coerceAtLeast(1f)
+        val lightPos = lightPosProvider()
+        val lightIntensity = lightIntensityProvider()
+        val rippleProgress = rippleProgressProvider()
 
         drawRect(
             brush = Brush.verticalGradient(

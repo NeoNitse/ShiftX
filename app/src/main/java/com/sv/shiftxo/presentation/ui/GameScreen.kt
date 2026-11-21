@@ -42,6 +42,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +62,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +74,9 @@ import androidx.compose.ui.unit.sp
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
+import com.sv.shiftxo.presentation.feedback.ShiftHapticEngine
+import com.sv.shiftxo.presentation.feedback.ShiftSoundEngine
+import com.sv.shiftxo.presentation.state.GameFeedbackEvent
 import com.sv.shiftxo.presentation.state.GameUiState
 import com.sv.shiftxo.presentation.state.LandingPulse
 import com.sv.shiftxo.presentation.state.toUiPieces
@@ -103,9 +111,63 @@ fun GameScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val isPreview = LocalInspectionMode.current
+    val context = LocalContext.current
+
+    val soundEngine = remember(isPreview) {
+        if (isPreview) null else ShiftSoundEngine(context.applicationContext)
+    }
+    val hapticEngine = remember(isPreview) {
+        if (isPreview) null else ShiftHapticEngine(context.applicationContext)
+    }
+
+    SideEffect {
+        soundEngine?.isEnabled = uiState.isSoundEnabled
+    }
+
+    DisposableEffect(soundEngine) {
+        onDispose {
+            soundEngine?.release()
+        }
+    }
+
+    LaunchedEffect(viewModel, soundEngine, hapticEngine) {
+        viewModel.feedbackEvents.collect { event ->
+            when (event) {
+                GameFeedbackEvent.PieceSelected -> {
+                    soundEngine?.playPickUp()
+                    hapticEngine?.onPickUp()
+                }
+
+                is GameFeedbackEvent.PiecePlaced -> {
+                    soundEngine?.playPlace(event.moveStep)
+                    hapticEngine?.onDrop()
+                }
+
+                is GameFeedbackEvent.PieceMoved -> {
+                    soundEngine?.playMove(event.moveStep)
+                    hapticEngine?.onDrop()
+                }
+
+                GameFeedbackEvent.InvalidAction -> {
+                    soundEngine?.playInvalid()
+                    hapticEngine?.onInvalid()
+                }
+
+                is GameFeedbackEvent.RoundWon -> {
+                    soundEngine?.playVictory()
+                    hapticEngine?.onVictory()
+                }
+            }
+        }
+    }
+
     GameScreenContent(
         uiState = uiState,
         onCellTap = viewModel::onCellTap,
+        onDragMove = viewModel::onDragMove,
+        onDragPickup = viewModel::onDragPickup,
+        onDragInvalidDrop = viewModel::onDragInvalidDrop,
         onPlayAgain = viewModel::onPlayAgain,
         onResetScores = viewModel::onResetScores,
         onToggleSound = viewModel::onToggleSound,
@@ -117,6 +179,9 @@ fun GameScreen(
 fun GameScreenContent(
     uiState: GameUiState,
     onCellTap: (Int) -> Unit,
+    onDragMove: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
+    onDragPickup: () -> Unit = {},
+    onDragInvalidDrop: () -> Unit = {},
     onPlayAgain: () -> Unit,
     onResetScores: () -> Unit,
     onToggleSound: () -> Unit,
@@ -200,6 +265,9 @@ fun GameScreenContent(
                             pieces = uiState.pieces,
                             lastLanding = uiState.lastLanding,
                             onCellTap = onCellTap,
+                            onDragMove = onDragMove,
+                            onDragPickup = onDragPickup,
+                            onDragInvalidDrop = onDragInvalidDrop,
                             modifier = Modifier.size(boardSize),
                         )
                     }

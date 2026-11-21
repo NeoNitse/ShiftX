@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
@@ -15,8 +16,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,7 +38,11 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,11 +56,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -77,11 +81,8 @@ import com.sv.shiftxo.presentation.ui.theme.containerColor
 import com.sv.shiftxo.presentation.ui.theme.highlightColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 private val BoardCornerRadius = 26.dp
 private val BoardInnerPadding = 10.dp
@@ -95,9 +96,11 @@ fun BoardGrid(
     pieces: List<UiPiece>,
     lastLanding: LandingPulse?,
     onCellTap: (Int) -> Unit,
+    onDragMove: (fromIndex: Int, toIndex: Int) -> Unit,
+    onDragPickup: () -> Unit,
+    onDragInvalidDrop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val haptic = LocalHapticFeedback.current
     val isPreview = LocalInspectionMode.current
     val boardShape = RoundedCornerShape(BoardCornerRadius)
 
@@ -111,13 +114,33 @@ fun BoardGrid(
         colors = listOf(winnerRimTint, BoardRimShadow),
     )
 
+    // Drag & Drop state (only changes at drag start/end or cell hover crossing; live delta is deferred)
+    var draggingPieceId by remember { mutableStateOf<String?>(null) }
+    var draggingOriginCell by remember { mutableIntStateOf(-1) }
+    var hoveredCellIndex by remember { mutableStateOf<Int?>(null) }
+    val dragDeltaState = remember { mutableStateOf(Offset.Zero) }
+    val pendingReleaseDeltas = remember { mutableMapOf<String, Offset>() }
+
+    // Clear stale drag state if round resets or game ends
+    LaunchedEffect(gameState.isGameOver, pieces.isEmpty()) {
+        if (gameState.isGameOver || pieces.isEmpty()) {
+            draggingPieceId = null
+            draggingOriginCell = -1
+            hoveredCellIndex = null
+            dragDeltaState.value = Offset.Zero
+            pendingReleaseDeltas.clear()
+        }
+    }
+
+    val isDraggingActive = draggingPieceId != null
     val hasAvailableDestinations = !gameState.isGameOver &&
         gameState.phase == GamePhase.MOVEMENT &&
-        gameState.selectedCellIndex != null
+        (gameState.selectedCellIndex != null || isDraggingActive)
 
     val isAwaitingMovementSelection = !gameState.isGameOver &&
         gameState.phase == GamePhase.MOVEMENT &&
-        gameState.selectedCellIndex == null
+        gameState.selectedCellIndex == null &&
+        !isDraggingActive
 
     val destinationPulseState = if (hasAvailableDestinations) {
         rememberPulseState(durationMillis = 1050, previewValue = 0.72f, label = "destinationPulse")
@@ -170,11 +193,34 @@ fun BoardGrid(
                 )
             }
 
-            // Reactive GPU Point Light state
+            fun hitTestCell(pos: Offset): Int? {
+                val localX = pos.x - paddingPx
+                val localY = pos.y - paddingPx
+                if (localX < 0f || localY < 0f || localX > gridSpanPx || localY > gridSpanPx) {
+                    return null
+                }
+                val step = cellSizePx + gapPx
+                val col = (localX / step).toInt().coerceIn(0, 2)
+                val row = (localY / step).toInt().coerceIn(0, 2)
+                return row * 3 + col
+            }
+
+            val latestGameState = rememberUpdatedState(gameState)
+            val latestPieces = rememberUpdatedState(pieces)
+            val latestOnCellTap = rememberUpdatedState(onCellTap)
+            val latestOnDragMove = rememberUpdatedState(onDragMove)
+            val latestOnDragPickup = rememberUpdatedState(onDragPickup)
+            val latestOnDragInvalidDrop = rememberUpdatedState(onDragInvalidDrop)
+
+            // Reactive GPU Point Light state (tracks dragging finger live in Draw phase!)
             val boardCenter = Offset(fullSpanPx / 2f, fullSpanPx / 2f)
             val targetLightPos = when {
                 gameState.winner != null && gameState.winningLine.size == GameState.MAX_PIECES_PER_PLAYER -> {
                     cellCenterPx(gameState.winningLine[1])
+                }
+
+                hoveredCellIndex != null -> {
+                    cellCenterPx(hoveredCellIndex!!)
                 }
 
                 gameState.selectedCellIndex != null -> {
@@ -190,19 +236,20 @@ fun BoardGrid(
 
             val targetLightColor = when {
                 gameState.winner != null -> gameState.winner.accentColor()
-                gameState.selectedCellIndex != null -> gameState.currentPlayer.accentColor()
+                isDraggingActive || gameState.selectedCellIndex != null -> gameState.currentPlayer.accentColor()
                 lastLanding != null -> lastLanding.player.accentColor()
                 else -> gameState.currentPlayer.accentColor()
             }
 
             val baseLightIntensity = when {
                 gameState.winner != null -> 1.15f
+                isDraggingActive -> 1.12f
                 gameState.selectedCellIndex != null -> 1.05f
                 lastLanding != null -> 0.44f
                 else -> 0.22f
             }
 
-            val animatedLightPos by animateOffsetAsState(
+            val animatedLightPosState = animateOffsetAsState(
                 targetValue = targetLightPos,
                 animationSpec = spring(
                     dampingRatio = 0.80f,
@@ -217,7 +264,7 @@ fun BoardGrid(
                 label = "boardLightColor",
             )
 
-            val animatedBaseLightIntensity by animateFloatAsState(
+            val animatedBaseLightIntensityState = animateFloatAsState(
                 targetValue = baseLightIntensity,
                 animationSpec = tween(durationMillis = 300),
                 label = "boardBaseLightIntensity",
@@ -243,7 +290,8 @@ fun BoardGrid(
                 }
                 if (isPreview) return@LaunchedEffect
 
-                if (lastLanding.isMove) {
+                // Immediate shockwave on placement or Drag & Drop; brief sync delay on 2-tap spring slide
+                if (lastLanding.isMove && !lastLanding.isDragDrop) {
                     delay(85L)
                 }
 
@@ -266,122 +314,245 @@ fun BoardGrid(
                 rippleProgress.snapTo(0f)
             }
 
-            val effectiveLightIntensity = (animatedBaseLightIntensity + landingLightBoost.value)
-                .coerceIn(0f, 1.45f)
+            val liveLightPosProvider: () -> Offset = {
+                if (draggingPieceId != null && draggingOriginCell in 0 until GameState.BOARD_SIZE) {
+                    cellCenterPx(draggingOriginCell) + dragDeltaState.value
+                } else {
+                    animatedLightPosState.value
+                }
+            }
+
+            val liveLightIntensityProvider: () -> Float = {
+                (animatedBaseLightIntensityState.value + landingLightBoost.value).coerceIn(0f, 1.45f)
+            }
 
             val rippleOrigin = lastLanding?.let { cellCenterPx(it.cellIndex) } ?: boardCenter
             val rippleColor = lastLanding?.player?.accentColor() ?: animatedLightColor
 
-            // LAYER 0 (GPU Surface): Smoked-glass / brushed dark metal + reactive point light + radial shockwave
-            ReactiveBoardSurface(
-                lightPos = animatedLightPos,
-                lightIntensity = effectiveLightIntensity,
-                lightColor = animatedLightColor,
-                rippleOrigin = rippleOrigin,
-                rippleProgress = rippleProgress.value,
-                rippleColor = rippleColor,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            // LAYER 1: Tactile recessed 3x3 wells with reactive bezel reflection + interactive hit areas
-            Column(
+            // Unified gesture surface: instant PLACEMENT tap + Drag & Drop & 2-Tap coexistence in MOVEMENT
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(BoardInnerPadding),
-                verticalArrangement = Arrangement.spacedBy(CellGap),
-            ) {
-                for (row in 0 until 3) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(CellGap),
-                    ) {
-                        for (col in 0 until 3) {
-                            val index = row * 3 + col
-                            val occupant = gameState.board[index]
-                            val isWinningCell = index in gameState.winningLine
-                            val isSelected = !gameState.isGameOver &&
-                                gameState.phase == GamePhase.MOVEMENT &&
-                                gameState.selectedCellIndex == index
-                            val isAvailableTarget = hasAvailableDestinations && occupant == null
+                    .pointerInput(fullSpanPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val state = latestGameState.value
+                            if (state.isGameOver) return@awaitEachGesture
 
-                            val center = cellCenterPx(index)
-                            val distToLight = hypot(
-                                center.x - animatedLightPos.x,
-                                center.y - animatedLightPos.y,
-                            ) / fullSpanPx
-                            val lightProximity = ((1f - (distToLight / 0.68f)).coerceIn(0f, 1f)).let {
-                                it * it * effectiveLightIntensity.coerceIn(0f, 1.2f)
+                            val startCell = hitTestCell(down.position) ?: return@awaitEachGesture
+                            val downPos = down.position
+                            val touchSlop = viewConfiguration.touchSlop
+
+                            // PLACEMENT: instant tap on empty cell (zero delay)
+                            if (state.phase == GamePhase.PLACEMENT) {
+                                down.consume()
+                                if (state.board[startCell] == null) {
+                                    latestOnCellTap.value(startCell)
+                                }
+                                waitForUpOrCancellation()
+                                return@awaitEachGesture
                             }
 
-                            val isInteractiveTap = !gameState.isGameOver && when (gameState.phase) {
-                                GamePhase.PLACEMENT -> occupant == null
-                                GamePhase.MOVEMENT -> occupant == gameState.currentPlayer || isAvailableTarget
+                            // MOVEMENT: check if finger landed on an active player's piece
+                            val pieceAtStart = latestPieces.value.firstOrNull {
+                                it.cellIndex == startCell && it.player == state.currentPlayer
                             }
 
-                            RecessedBoardWell(
-                                index = index,
-                                occupant = occupant,
-                                currentPlayer = gameState.currentPlayer,
-                                winner = gameState.winner,
-                                isSelected = isSelected,
-                                isAvailableTarget = isAvailableTarget,
-                                isWinningCell = isWinningCell,
-                                pulseProvider = { destinationPulseState?.value ?: 0f },
-                                lightColor = animatedLightColor,
-                                lightProximity = lightProximity,
-                                onClick = {
-                                    if (isInteractiveTap) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            // Tapping an empty cell (2-tap move destination) or opponent cell
+                            if (pieceAtStart == null) {
+                                val up = waitForUpOrCancellation()
+                                if (up != null && hitTestCell(up.position) == startCell) {
+                                    latestOnCellTap.value(startCell)
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            // Own piece pressed: determine tap vs drag using touchSlop
+                            var isDragging = false
+                            var hasLeftOrigin = false
+                            val pointerId = down.id
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+
+                                if (!change.pressed) {
+                                    if (isDragging) {
+                                        val dropCell = hitTestCell(change.position)
+                                        val currentState = latestGameState.value
+                                        val isValidEmptyTarget = dropCell != null &&
+                                            dropCell != startCell &&
+                                            currentState.board[dropCell] == null
+
+                                        // Capture release delta for zero-flicker spring settle/snap-back
+                                        pendingReleaseDeltas[pieceAtStart.id] = dragDeltaState.value
+                                        dragDeltaState.value = Offset.Zero
+                                        draggingPieceId = null
+                                        draggingOriginCell = -1
+                                        hoveredCellIndex = null
+
+                                        if (isValidEmptyTarget && dropCell != null) {
+                                            latestOnDragMove.value(startCell, dropCell)
+                                        } else if (hasLeftOrigin || dropCell != startCell) {
+                                            latestOnDragInvalidDrop.value()
+                                        }
+                                    } else {
+                                        // Pure tap (< touchSlop): preserves 100% of 2-tap selection/deselection
+                                        latestOnCellTap.value(startCell)
                                     }
-                                    onCellTap(index)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                            )
+                                    break
+                                }
+
+                                val totalDelta = change.position - downPos
+                                if (!isDragging) {
+                                    if (hypot(totalDelta.x, totalDelta.y) > touchSlop) {
+                                        isDragging = true
+                                        draggingPieceId = pieceAtStart.id
+                                        draggingOriginCell = startCell
+                                        dragDeltaState.value = totalDelta
+                                        latestOnDragPickup.value()
+                                        change.consume()
+                                    }
+                                } else {
+                                    dragDeltaState.value = totalDelta
+                                    val currentCell = hitTestCell(change.position)
+                                    if (currentCell != startCell) {
+                                        hasLeftOrigin = true
+                                    }
+                                    val currentState = latestGameState.value
+                                    hoveredCellIndex = if (
+                                        currentCell != null &&
+                                        currentCell != startCell &&
+                                        currentState.board[currentCell] == null
+                                    ) {
+                                        currentCell
+                                    } else {
+                                        null
+                                    }
+                                    change.consume()
+                                }
+                            }
+                        }
+                    },
+            ) {
+                // LAYER 0 (GPU Surface): Smoked-glass / brushed dark metal + reactive point light + radial shockwave
+                ReactiveBoardSurface(
+                    lightPosProvider = liveLightPosProvider,
+                    lightIntensityProvider = liveLightIntensityProvider,
+                    lightColor = animatedLightColor,
+                    rippleOrigin = rippleOrigin,
+                    rippleProgressProvider = { rippleProgress.value },
+                    rippleColor = rippleColor,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // LAYER 1: Tactile recessed 3x3 wells with reactive bezel reflection + hover highlight
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(BoardInnerPadding),
+                    verticalArrangement = Arrangement.spacedBy(CellGap),
+                ) {
+                    for (row in 0 until 3) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(CellGap),
+                        ) {
+                            for (col in 0 until 3) {
+                                val index = row * 3 + col
+                                val occupant = gameState.board[index]
+                                val isWinningCell = index in gameState.winningLine
+                                val isSelected = !gameState.isGameOver &&
+                                    gameState.phase == GamePhase.MOVEMENT &&
+                                    (gameState.selectedCellIndex == index || draggingOriginCell == index)
+                                val isAvailableTarget = hasAvailableDestinations && occupant == null
+                                val isDragHovered = hoveredCellIndex == index && isAvailableTarget
+
+                                val center = cellCenterPx(index)
+
+                                RecessedBoardWell(
+                                    index = index,
+                                    occupant = occupant,
+                                    currentPlayer = gameState.currentPlayer,
+                                    winner = gameState.winner,
+                                    isSelected = isSelected,
+                                    isAvailableTarget = isAvailableTarget,
+                                    isDragHovered = isDragHovered,
+                                    isWinningCell = isWinningCell,
+                                    pulseProvider = { destinationPulseState?.value ?: 0f },
+                                    lightColor = animatedLightColor,
+                                    lightProximityProvider = {
+                                        val lp = liveLightPosProvider()
+                                        val intensity = liveLightIntensityProvider()
+                                        val dist = hypot(center.x - lp.x, center.y - lp.y) / fullSpanPx
+                                        val norm = (1f - (dist / 0.68f)).coerceIn(0f, 1f)
+                                        (norm * norm * intensity.coerceIn(0f, 1.2f)).coerceIn(0f, 1f)
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // LAYER 2: Animated tactile pieces tracked by stable UiPiece.id (Spring Physics preserved)
-            pieces.forEach { piece ->
-                key(piece.id) {
-                    val isSelected = !gameState.isGameOver &&
-                        gameState.phase == GamePhase.MOVEMENT &&
-                        gameState.selectedCellIndex == piece.cellIndex
-                    val isWinningPiece = piece.cellIndex in gameState.winningLine
-                    val isDimmed = gameState.isGameOver && !isWinningPiece
-                    val isMovableCandidate = isAwaitingMovementSelection &&
-                        piece.player == gameState.currentPlayer
+                // LAYER 2: Animated tactile pieces tracked by stable UiPiece.id (Spring Physics + 120 FPS Drag)
+                pieces.forEach { piece ->
+                    key(piece.id) {
+                        val isDragged = draggingPieceId == piece.id
+                        val isSelected = !gameState.isGameOver &&
+                            gameState.phase == GamePhase.MOVEMENT &&
+                            gameState.selectedCellIndex == piece.cellIndex &&
+                            !isDragged
+                        val isWinningPiece = piece.cellIndex in gameState.winningLine
+                        val isDimmed = gameState.isGameOver && !isWinningPiece
+                        val isMovableCandidate = isAwaitingMovementSelection &&
+                            piece.player == gameState.currentPlayer
 
-                    AnimatedBoardPiece(
-                        piece = piece,
-                        targetOffset = cellTopLeftPx(piece.cellIndex),
-                        cellSizeDp = cellSizeDp,
-                        isSelected = isSelected,
-                        isWinningPiece = isWinningPiece,
-                        isDimmed = isDimmed,
-                        readyHeartbeatProvider = {
-                            if (isMovableCandidate) readyHeartbeatState?.value ?: 0f else 0f
-                        },
+                        AnimatedBoardPiece(
+                            piece = piece,
+                            targetOffset = cellTopLeftPx(piece.cellIndex),
+                            cellSizeDp = cellSizeDp,
+                            isSelected = isSelected,
+                            isDragged = isDragged,
+                            isWinningPiece = isWinningPiece,
+                            isDimmed = isDimmed,
+                            dragDeltaProvider = { dragDeltaState.value },
+                            peekReleaseDelta = { pendingReleaseDeltas[piece.id] ?: Offset.Zero },
+                            consumeReleaseDelta = { pendingReleaseDeltas.remove(piece.id) ?: Offset.Zero },
+                            readyHeartbeatProvider = {
+                                if (isMovableCandidate) readyHeartbeatState?.value ?: 0f else 0f
+                            },
+                        )
+                    }
+                }
+
+                // LAYER 3: Dual-stroke pulsing luminous winning beam + dedicated 120 FPS victory particles
+                val winner = gameState.winner
+                if (winner != null && gameState.winningLine.size == GameState.MAX_PIECES_PER_PLAYER) {
+                    val winningCenters = remember(gameState.winningLine, fullSpanPx) {
+                        gameState.winningLine.map(::cellCenterPx)
+                    }
+                    WinBeamOverlay(
+                        winner = winner,
+                        winningCenters = winningCenters,
+                        cellSizePx = cellSizePx,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(10f),
+                    )
+                    VictoryParticlesOverlay(
+                        winner = winner,
+                        winningCenters = winningCenters,
+                        cellSizePx = cellSizePx,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(11f),
                     )
                 }
-            }
-
-            // LAYER 3: Dual-stroke pulsing luminous winning beam & celebratory particle burst
-            val winner = gameState.winner
-            if (winner != null && gameState.winningLine.size == GameState.MAX_PIECES_PER_PLAYER) {
-                WinCelebrationOverlay(
-                    winner = winner,
-                    winningCenters = gameState.winningLine.map(::cellCenterPx),
-                    cellSizePx = cellSizePx,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(10f),
-                )
             }
         }
     }
@@ -416,17 +587,16 @@ private fun RecessedBoardWell(
     winner: Player?,
     isSelected: Boolean,
     isAvailableTarget: Boolean,
+    isDragHovered: Boolean,
     isWinningCell: Boolean,
     pulseProvider: () -> Float,
     lightColor: Color,
-    lightProximity: Float,
-    onClick: () -> Unit,
+    lightProximityProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val wellShape = RoundedCornerShape(CellCornerRadius)
     val activeAccent = currentPlayer.accentColor()
     val winnerAccent = winner?.accentColor() ?: activeAccent
-    val interactionSource = remember { MutableInteractionSource() }
 
     val wellDescription = buildString {
         append("Casilla ${index + 1}, ")
@@ -439,13 +609,19 @@ private fun RecessedBoardWell(
         if (isWinningCell) append(", línea ganadora")
     }
 
-    val selectedTintAlpha by animateFloatAsState(
+    val selectedTintAlphaState = animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
         animationSpec = tween(durationMillis = 200),
         label = "wellSelectedAlpha",
     )
 
-    val winningTintAlpha by animateFloatAsState(
+    val hoverTintAlphaState = animateFloatAsState(
+        targetValue = if (isDragHovered) 1f else 0f,
+        animationSpec = tween(durationMillis = 120),
+        label = "wellHoverAlpha",
+    )
+
+    val winningTintAlphaState = animateFloatAsState(
         targetValue = if (isWinningCell) 1f else 0f,
         animationSpec = tween(durationMillis = 260),
         label = "wellWinningAlpha",
@@ -456,16 +632,15 @@ private fun RecessedBoardWell(
             .clip(wellShape)
             .semantics {
                 contentDescription = wellDescription
-            }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            ),
+            },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val pulseFraction = pulseProvider()
+            val clampedProx = lightProximityProvider().coerceIn(0f, 1f)
+            val selectedTintAlpha = selectedTintAlphaState.value
+            val hoverTintAlpha = hoverTintAlphaState.value
+            val winningTintAlpha = winningTintAlphaState.value
+
             val cornerPx = CellCornerRadius.toPx()
             val cornerRadius = CornerRadius(cornerPx, cornerPx)
 
@@ -495,7 +670,6 @@ private fun RecessedBoardWell(
             )
 
             // Reactive proximity sheen inside wells closest to the GPU point light
-            val clampedProx = lightProximity.coerceIn(0f, 1f)
             if (clampedProx > 0.02f) {
                 drawRoundRect(
                     brush = Brush.radialGradient(
@@ -510,10 +684,10 @@ private fun RecessedBoardWell(
                 )
             }
 
-            // Quiet subtle socket depression beneath a lifted piece (no loud concentric halo)
+            // Quiet subtle socket depression beneath a lifted/dragged piece
             if (selectedTintAlpha > 0.01f) {
                 drawRoundRect(
-                    color = currentPlayer.containerColor().copy(alpha = 0.30f * selectedTintAlpha),
+                    color = currentPlayer.containerColor().copy(alpha = 0.28f * selectedTintAlpha),
                     cornerRadius = cornerRadius,
                 )
             }
@@ -534,11 +708,11 @@ private fun RecessedBoardWell(
                 )
             }
 
-            // Soft illumination on available empty destinations in MOVEMENT phase
+            // Soft illumination on available empty destinations (+ stronger live hover glow during drag)
             if (isAvailableTarget) {
-                val mistAlpha = 0.06f + 0.10f * pulseFraction
                 val center = Offset(size.width / 2f, size.height / 2f)
-                val dotRadius = size.minDimension * (0.072f + 0.016f * pulseFraction)
+                val mistAlpha = (0.06f + 0.09f * pulseFraction + 0.18f * hoverTintAlpha).coerceIn(0f, 0.38f)
+                val dotRadius = size.minDimension * (0.070f + 0.014f * pulseFraction + 0.022f * hoverTintAlpha)
 
                 drawRoundRect(
                     brush = Brush.radialGradient(
@@ -547,13 +721,13 @@ private fun RecessedBoardWell(
                             Color.Transparent,
                         ),
                         center = center,
-                        radius = size.minDimension * 0.65f,
+                        radius = size.minDimension * 0.68f,
                     ),
                     cornerRadius = cornerRadius,
                 )
 
                 drawCircle(
-                    color = activeAccent.copy(alpha = 0.46f + 0.36f * pulseFraction),
+                    color = activeAccent.copy(alpha = (0.44f + 0.34f * pulseFraction + 0.22f * hoverTintAlpha).coerceIn(0f, 1f)),
                     radius = dotRadius,
                     center = center,
                 )
@@ -580,15 +754,16 @@ private fun RecessedBoardWell(
                 style = Stroke(width = strokePx),
             )
 
-            // Clean single contextual rim (winning > subtle selected > pulsing destination)
+            // Clean single contextual rim (winning > hovered drag target > subtle selected > pulsing destination)
             val accentBorderColor = when {
                 winningTintAlpha > 0.01f -> winnerAccent.copy(alpha = 0.85f * winningTintAlpha)
-                selectedTintAlpha > 0.01f -> activeAccent.copy(alpha = 0.42f * selectedTintAlpha)
-                isAvailableTarget -> activeAccent.copy(alpha = 0.24f + 0.38f * pulseFraction)
+                hoverTintAlpha > 0.01f -> activeAccent.copy(alpha = (0.35f + 0.55f * hoverTintAlpha).coerceIn(0f, 0.92f))
+                selectedTintAlpha > 0.01f -> activeAccent.copy(alpha = 0.40f * selectedTintAlpha)
+                isAvailableTarget -> activeAccent.copy(alpha = 0.24f + 0.36f * pulseFraction)
                 else -> Color.Transparent
             }
             if (accentBorderColor.alpha > 0.01f) {
-                val highlightStroke = if (isWinningCell) 2.dp.toPx() else 1.4.dp.toPx()
+                val highlightStroke = if (isWinningCell || isDragHovered) 2.dp.toPx() else 1.4.dp.toPx()
                 drawRoundRect(
                     color = accentBorderColor,
                     topLeft = Offset(highlightStroke / 2f, highlightStroke / 2f),
@@ -607,27 +782,37 @@ private fun AnimatedBoardPiece(
     targetOffset: Offset,
     cellSizeDp: Dp,
     isSelected: Boolean,
+    isDragged: Boolean,
     isWinningPiece: Boolean,
     isDimmed: Boolean,
+    dragDeltaProvider: () -> Offset,
+    peekReleaseDelta: () -> Offset,
+    consumeReleaseDelta: () -> Offset,
     readyHeartbeatProvider: () -> Float,
 ) {
     val isPreview = LocalInspectionMode.current
     val density = LocalDensity.current
 
-    // Spring physics for smooth real movement across the board
-    val animatedOffset by animateOffsetAsState(
-        targetValue = targetOffset,
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "pieceSlideOffset_${piece.id}",
-    )
+    // Spring-driven board position (supports 2-tap slide, valid drag settle, and invalid drag snap-back)
+    val pieceOffset = remember(piece.id) { Animatable(targetOffset, Offset.VectorConverter) }
 
-    val isMoving = hypot(
-        animatedOffset.x - targetOffset.x,
-        animatedOffset.y - targetOffset.y,
-    ) > 1.5f
+    LaunchedEffect(isDragged, targetOffset) {
+        if (isDragged) return@LaunchedEffect
+
+        val releaseDelta = consumeReleaseDelta()
+        if (releaseDelta != Offset.Zero) {
+            pieceOffset.snapTo(pieceOffset.value + releaseDelta)
+        }
+        if (pieceOffset.value != targetOffset) {
+            pieceOffset.animateTo(
+                targetValue = targetOffset,
+                animationSpec = spring(
+                    dampingRatio = 0.72f,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+        }
+    }
 
     // Elastic pop-in entrance when placed on the board
     val entryScale = remember(piece.id) { Animatable(if (isPreview) 1f else 0.30f) }
@@ -651,9 +836,9 @@ private fun AnimatedBoardPiece(
         }
     }
 
-    // Physical "lift" when selected for movement (clean 1.10f scale + upward shift + soft shadow)
+    // Physical "lift" (1.10f when tapped/selected, 1.15f + -18.dp thumb offset when dragged)
     val liftFractionState = animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0f,
+        targetValue = if (isSelected || isDragged) 1f else 0f,
         animationSpec = spring(
             dampingRatio = 0.68f,
             stiffness = Spring.StiffnessMedium,
@@ -661,8 +846,18 @@ private fun AnimatedBoardPiece(
         label = "pieceLift_${piece.id}",
     )
 
+    val dragLiftFractionState = animateFloatAsState(
+        targetValue = if (isDragged) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.74f,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "pieceDragLift_${piece.id}",
+    )
+
     val stateScaleState = animateFloatAsState(
         targetValue = when {
+            isDragged -> 1.15f
             isSelected -> 1.10f
             isWinningPiece -> 1.06f
             else -> 1f
@@ -680,10 +875,14 @@ private fun AnimatedBoardPiece(
         label = "pieceDimAlpha_${piece.id}",
     )
 
-    val liftUpPx = with(density) { 7.dp.toPx() }
+    val selectLiftUpPx = with(density) { 7.dp.toPx() }
+    val dragExtraLiftUpPx = with(density) { 11.dp.toPx() } // 7dp + 11dp = 18dp total upward clearance above thumb
+
+    val isSpringMoving = pieceOffset.isRunning
     val zOrder = when {
+        isDragged -> 6f
         isSelected -> 4f
-        isMoving -> 3f
+        isSpringMoving -> 3f
         isWinningPiece -> 2f
         else -> 1f
     }
@@ -692,18 +891,23 @@ private fun AnimatedBoardPiece(
         modifier = Modifier
             .zIndex(zOrder)
             .offset {
+                val pos = pieceOffset.value
                 IntOffset(
-                    x = animatedOffset.x.roundToInt(),
-                    y = animatedOffset.y.roundToInt(),
+                    x = pos.x.roundToInt(),
+                    y = pos.y.roundToInt(),
                 )
             }
             .size(cellSizeDp)
             .graphicsLayer {
+                val activeDelta = if (isDragged) dragDeltaProvider() else peekReleaseDelta()
                 val readyBreath = 1f + 0.032f * readyHeartbeatProvider()
                 val combinedScale = entryScale.value * stateScaleState.value * readyBreath
                 scaleX = combinedScale
                 scaleY = combinedScale
-                translationY = -liftUpPx * liftFractionState.value
+                translationX = activeDelta.x
+                translationY = activeDelta.y -
+                    (selectLiftUpPx * liftFractionState.value) -
+                    (dragExtraLiftUpPx * dragLiftFractionState.value)
                 alpha = entryAlpha.value * dimAlphaState.value
             },
         contentAlignment = Alignment.Center,
@@ -712,7 +916,7 @@ private fun AnimatedBoardPiece(
             player = piece.player,
             liftProvider = { liftFractionState.value },
             readyPulseProvider = readyHeartbeatProvider,
-            isHighlighted = isSelected || isWinningPiece,
+            isHighlighted = isSelected || isDragged || isWinningPiece,
             strokeWidthFraction = 0.20f,
             showDepth = true,
             modifier = Modifier.fillMaxSize(0.76f),
@@ -720,16 +924,8 @@ private fun AnimatedBoardPiece(
     }
 }
 
-private data class BurstParticle(
-    val originIndex: Int,
-    val angleRad: Float,
-    val distanceFactor: Float,
-    val radiusDp: Float,
-    val colorMix: Float,
-)
-
 @Composable
-private fun WinCelebrationOverlay(
+private fun WinBeamOverlay(
     winner: Player,
     winningCenters: List<Offset>,
     cellSizePx: Float,
@@ -742,15 +938,12 @@ private fun WinCelebrationOverlay(
     val lineProgress = remember(winningCenters) {
         Animatable(if (isPreview) 1f else 0f)
     }
-    val burstProgress = remember(winningCenters) {
-        Animatable(if (isPreview) 0.36f else 0f)
-    }
 
-    val beamPulse = if (isPreview) {
-        0.72f
+    val beamPulseState = if (isPreview) {
+        remember { mutableFloatStateOf(0.72f) }
     } else {
         val pulseTransition = rememberInfiniteTransition(label = "winningBeamPulseTransition")
-        val value by pulseTransition.animateFloat(
+        pulseTransition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -759,45 +952,14 @@ private fun WinCelebrationOverlay(
             ),
             label = "winningBeamPulse",
         )
-        value
-    }
-
-    val particles = remember(winningCenters) {
-        buildList {
-            val particlesPerCell = 8
-            for (cellIdx in 0 until 3) {
-                for (i in 0 until particlesPerCell) {
-                    val baseAngle = (2.0 * PI * i / particlesPerCell) + (cellIdx * 0.42)
-                    val distance = 0.48f + ((i * 37 + cellIdx * 19) % 10) * 0.055f
-                    val radius = 2.6f + ((i * 13 + cellIdx * 7) % 4) * 1.05f
-                    val mix = ((i + cellIdx) % 3) * 0.42f
-                    add(
-                        BurstParticle(
-                            originIndex = cellIdx,
-                            angleRad = baseAngle.toFloat(),
-                            distanceFactor = distance,
-                            radiusDp = radius,
-                            colorMix = mix,
-                        ),
-                    )
-                }
-            }
-        }
     }
 
     LaunchedEffect(winningCenters) {
         if (!isPreview) {
             delay(130L)
-            launch {
-                lineProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-                )
-            }
-            delay(90L)
-            burstProgress.animateTo(
+            lineProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 920, easing = LinearOutSlowInEasing),
+                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
             )
         }
     }
@@ -818,6 +980,7 @@ private fun WinCelebrationOverlay(
         val lineEnd = Offset(endCenter.x + ux * extension, endCenter.y + uy * extension)
 
         val progress = lineProgress.value.coerceIn(0f, 1f)
+        val beamPulse = beamPulseState.value
         if (progress > 0f) {
             val currentEnd = Offset(
                 x = lineStart.x + (lineEnd.x - lineStart.x) * progress,
@@ -861,37 +1024,6 @@ private fun WinCelebrationOverlay(
                     color = Color.White.copy(alpha = 0.96f),
                     radius = 5.5.dp.toPx(),
                     center = currentEnd,
-                )
-            }
-        }
-
-        // Clean celebratory particle burst
-        val burst = burstProgress.value.coerceIn(0f, 1f)
-        if (burst > 0f && burst < 1f) {
-            val alpha = (1f - burst).let { it * it }.coerceIn(0f, 1f)
-            val gravityPx = cellSizePx * 0.26f * burst * burst
-
-            particles.forEach { particle ->
-                val origin = winningCenters[particle.originIndex]
-                val travel = cellSizePx * particle.distanceFactor * burst
-                val px = origin.x + cos(particle.angleRad) * travel
-                val py = origin.y + sin(particle.angleRad) * travel + gravityPx
-                val radiusPx = particle.radiusDp.dp.toPx() * (1f - burst * 0.45f)
-                val particleColor = when {
-                    particle.colorMix > 0.7f -> Color.White
-                    particle.colorMix > 0.3f -> highlight
-                    else -> accent
-                }
-
-                drawCircle(
-                    color = particleColor.copy(alpha = alpha * 0.34f),
-                    radius = radiusPx * 2.2f,
-                    center = Offset(px, py),
-                )
-                drawCircle(
-                    color = particleColor.copy(alpha = alpha),
-                    radius = radiusPx,
-                    center = Offset(px, py),
                 )
             }
         }

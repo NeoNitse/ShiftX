@@ -1,16 +1,21 @@
 package com.sv.shiftxo.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
+import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.domain.usecase.CheckWinnerUseCase
 import com.sv.shiftxo.domain.usecase.HandleCellTapUseCase
+import com.sv.shiftxo.presentation.state.GameFeedbackEvent
 import com.sv.shiftxo.presentation.state.GameUiState
 import com.sv.shiftxo.presentation.state.LandingPulse
 import com.sv.shiftxo.presentation.state.UiPiece
 import com.sv.shiftxo.presentation.state.toUiPieces
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -28,12 +33,22 @@ class GameViewModel(
 
     private var roundCounter: Int = 0
     private var landingCounter: Int = 0
+    private var roundMoveCount: Int = 0
 
     private val _uiState = MutableStateFlow(GameUiState())
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
 
+    private val _feedbackEvents = MutableSharedFlow<GameFeedbackEvent>(extraBufferCapacity = 8)
+    val feedbackEvents: SharedFlow<GameFeedbackEvent> = _feedbackEvents.asSharedFlow()
+
     fun onCellTap(index: Int) {
+        var eventsToEmit: List<GameFeedbackEvent> = emptyList()
+        var moveCompleted = false
+
         _uiState.update { current ->
+            eventsToEmit = emptyList()
+            moveCompleted = false
+
             val previousState = current.gameState
             if (previousState.isGameOver) return@update current
 
@@ -45,7 +60,18 @@ class GameViewModel(
                 previousBoard = previousState.board,
                 updatedBoard = updatedGameState.board,
                 roundId = roundCounter,
+                isDragDrop = false,
             )
+
+            val landing = syncResult.landingPulse
+            if (landing == null) {
+                // Selection / deselection / switch in MOVEMENT phase
+                eventsToEmit = listOf(GameFeedbackEvent.PieceSelected)
+                return@update current.copy(gameState = updatedGameState)
+            }
+
+            moveCompleted = true
+            val nextMoveStep = roundMoveCount + 1
 
             val winResult = if (updatedGameState.winner != null) {
                 checkWinnerUseCase(updatedGameState.board)
@@ -53,6 +79,100 @@ class GameViewModel(
                 null
             }
             val newWinner = winResult?.winner ?: updatedGameState.winner
+
+            eventsToEmit = buildList {
+                if (landing.isMove) {
+                    add(GameFeedbackEvent.PieceMoved(nextMoveStep))
+                } else {
+                    add(GameFeedbackEvent.PiecePlaced(nextMoveStep))
+                }
+                if (newWinner != null) {
+                    add(GameFeedbackEvent.RoundWon(newWinner))
+                }
+            }
+
+            current.copy(
+                gameState = updatedGameState,
+                pieces = syncResult.pieces,
+                lastLanding = landing,
+                scoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX,
+                scoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO,
+                completedRounds = if (newWinner != null) current.completedRounds + 1 else current.completedRounds,
+            )
+        }
+
+        if (moveCompleted) {
+            roundMoveCount++
+        }
+        eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
+    }
+
+    fun onDragPickup() {
+        _feedbackEvents.tryEmit(GameFeedbackEvent.PieceSelected)
+    }
+
+    fun onDragInvalidDrop() {
+        _feedbackEvents.tryEmit(GameFeedbackEvent.InvalidAction)
+    }
+
+    fun onDragMove(fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex) return
+
+        var eventsToEmit: List<GameFeedbackEvent> = emptyList()
+        var moveCompleted = false
+
+        _uiState.update { current ->
+            eventsToEmit = emptyList()
+            moveCompleted = false
+
+            val previousState = current.gameState
+            if (previousState.isGameOver || previousState.phase != GamePhase.MOVEMENT) {
+                return@update current
+            }
+            if (previousState.board.getOrNull(fromIndex) != previousState.currentPlayer) {
+                eventsToEmit = listOf(GameFeedbackEvent.InvalidAction)
+                return@update current
+            }
+
+            // Select fromIndex via HandleCellTapUseCase if not already selected
+            val stateWithSelection = if (previousState.selectedCellIndex == fromIndex) {
+                previousState
+            } else {
+                handleCellTapUseCase(previousState, fromIndex)
+            }
+
+            // Perform move to toIndex via HandleCellTapUseCase
+            val updatedGameState = handleCellTapUseCase(stateWithSelection, toIndex)
+
+            if (updatedGameState.board == previousState.board) {
+                eventsToEmit = listOf(GameFeedbackEvent.InvalidAction)
+                return@update current
+            }
+
+            val syncResult = syncPieces(
+                currentPieces = current.pieces,
+                previousBoard = previousState.board,
+                updatedBoard = updatedGameState.board,
+                roundId = roundCounter,
+                isDragDrop = true,
+            )
+
+            moveCompleted = true
+            val nextMoveStep = roundMoveCount + 1
+
+            val winResult = if (updatedGameState.winner != null) {
+                checkWinnerUseCase(updatedGameState.board)
+            } else {
+                null
+            }
+            val newWinner = winResult?.winner ?: updatedGameState.winner
+
+            eventsToEmit = buildList {
+                add(GameFeedbackEvent.PieceMoved(nextMoveStep))
+                if (newWinner != null) {
+                    add(GameFeedbackEvent.RoundWon(newWinner))
+                }
+            }
 
             current.copy(
                 gameState = updatedGameState,
@@ -63,10 +183,16 @@ class GameViewModel(
                 completedRounds = if (newWinner != null) current.completedRounds + 1 else current.completedRounds,
             )
         }
+
+        if (moveCompleted) {
+            roundMoveCount++
+        }
+        eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
     }
 
     fun onPlayAgain() {
         roundCounter++
+        roundMoveCount = 0
         _uiState.update { current ->
             current.copy(
                 gameState = GameState(gameMode = current.gameState.gameMode),
@@ -78,6 +204,7 @@ class GameViewModel(
 
     fun onResetScores() {
         roundCounter++
+        roundMoveCount = 0
         _uiState.update { current ->
             current.copy(
                 gameState = GameState(gameMode = current.gameState.gameMode),
@@ -105,6 +232,7 @@ class GameViewModel(
         previousBoard: List<Player?>,
         updatedBoard: List<Player?>,
         roundId: Int,
+        isDragDrop: Boolean,
     ): PieceSyncResult {
         if (previousBoard == updatedBoard) {
             return PieceSyncResult(pieces = currentPieces, landingPulse = null)
@@ -144,6 +272,7 @@ class GameViewModel(
                             cellIndex = toIndex,
                             player = movedPlayer,
                             isMove = true,
+                            isDragDrop = isDragDrop,
                             sequence = ++landingCounter,
                         ),
                     )
@@ -168,6 +297,7 @@ class GameViewModel(
                         cellIndex = toIndex,
                         player = addedPlayer,
                         isMove = false,
+                        isDragDrop = false,
                         sequence = ++landingCounter,
                     ),
                 )
