@@ -33,6 +33,14 @@
     <string name="home_mode_local_subtitle">Mismo dispositivo</string>
     <string name="home_label_difficulty">Dificultad</string>
     <string name="home_label_format">Formato</string>
+    <string name="home_label_rules">Reglas</string>
+    <string name="variant_shift_title">Shift</string>
+    <string name="variant_shift_subtitle">3 fichas · desliza</string>
+    <string name="variant_classic_title">Clásico</string>
+    <string name="variant_classic_subtitle">3×3 tradicional</string>
+    <string name="home_blitz_title">Blitz</string>
+    <string name="home_blitz_subtitle">5s / turno</string>
+    <string name="a11y_blitz_toggle">Modo Blitz, 5 segundos por turno</string>
     <string name="home_how_to_play_button">Cómo jugar</string>
     <string name="a11y_open_stats">Estadísticas</string>
 
@@ -72,13 +80,19 @@
     <!-- Game & HUD -->
     <string name="game_mode_tag_vs_cpu">CPU · %1$s · %2$s</string>
     <string name="game_mode_tag_local">2 Jugadores · %1$s</string>
+    <string name="game_hud_classic_badge">Clásico</string>
+    <string name="game_hud_blitz_badge">5s</string>
     <string name="game_status_cpu_wins_round">¡CPU gana la ronda!</string>
     <string name="game_status_player_wins_round">¡%1$s gana la ronda!</string>
+    <string name="game_status_timeout">¡Tiempo agotado!</string>
     <string name="game_status_draw_threefold">Empate · Triple repetición</string>
     <string name="game_status_draw_move_limit_explicit">Empate · Límite de 30 jugadas</string>
+    <string name="game_status_draw_board_full">Empate · Tablero lleno</string>
     <string name="game_status_repetition_warning">2.ª repetición · 1 más y es empate</string>
     <string name="game_shift_live_tip">Toca o arrastra cualquiera de tus fichas a cualquier casilla vacía</string>
     <string name="game_status_cpu_turn">Turno de la CPU…</string>
+    <string name="game_status_your_turn_x">Tu turno (X)</string>
+    <string name="game_status_player_turn">Turno de %1$s</string>
     <string name="game_status_place_3">Coloca 3 fichas</string>
     <string name="game_status_place_2">Coloca 2 más</string>
     <string name="game_status_place_1">Coloca 1 más</string>
@@ -97,6 +111,7 @@
     <string name="series_title_player_won">¡%1$s gana la serie!</string>
     <string name="series_subtitle_vs_cpu">%1$s · CPU %2$s</string>
     <string name="series_subtitle_local">%1$s · 2 Jugadores</string>
+    <string name="series_subtitle_timeout_suffix"> · Tiempo agotado</string>
     <string name="series_suggest_harder">Subir a %1$s</string>
     <string name="series_suggest_easier">Bajar a %1$s</string>
     <string name="series_stat_rounds_one">1 ronda</string>
@@ -137,6 +152,8 @@
     <string name="howto_step2_body_suffix">.</string>
     <string name="howto_step3_bold">3. Gana con 3 en línea: </string>
     <string name="howto_step3_body">horizontal, vertical o diagonal antes que tu rival.</string>
+    <string name="howto_step4_bold">Clásico y Blitz: </string>
+    <string name="howto_step4_body">juega 3×3 tradicional o activa Blitz (5s por turno) para partidas rápidas.</string>
     <string name="howto_card_title">Cómo jugar</string>
     <string name="howto_card_phase1">Fase 1 · Colocar: alterna turnos hasta situar tus 3 fichas en el tablero.</string>
     <string name="howto_card_phase2">Fase 2 · Mover: toca o arrastra una de tus fichas a cualquier casilla vacía hasta lograr 3 en línea.</string>
@@ -171,6 +188,8 @@
     <string name="a11y_score_points_of_target">%1$d de %2$d puntos</string>
     <string name="a11y_pieces_left_to_place">%1$d fichas por colocar</string>
     <string name="a11y_movement_phase">fase de movimiento</string>
+    <string name="a11y_classic_phase">modo clásico</string>
+    <string name="a11y_blitz_timer_seconds">%1$s segundos restantes</string>
     <string name="a11y_active_turn">activo</string>
     <string name="a11y_board_cell_prefix">Casilla %1$d, </string>
     <string name="a11y_board_cell_piece">ficha %1$s</string>
@@ -178,4 +197,56 @@
     <string name="a11y_board_cell_empty">vacía</string>
     <string name="a11y_board_cell_selected">, seleccionada</string>
     <string name="a11y_board_cell_winning">, línea ganadora</string>
+    <string name="a11y_board_cell_fading">, próxima a desaparecer</string>
+
+    <!-- Online Multiplayer -->
+    <string name="home_online_card_title">Salas Online</string>
+    <string name="home_online_card_subtitle">Código privado · Juega con un amigo</string>
+    <string name="home_online_card_badge">Lobby</string>
+    <string name="a11y_online_card_open">Abrir lobby de salas online</string>
+
+    <string name="online_lobby_title">Salas Online</string>
+    <string name="online_lobby_subtitle">Partida privada 1 vs 1 con código de 4 caracteres</string>
+    <string name="online_create_section_title">Crear sala</string>
+    <string name="online_mode_selector_label">Reglas</string>
+    <string name="online_mode_infinito_title">Infinito</string>
+    <string name="online_mode_infinito_subtitle">4.ª borra 1.ª</string>
+    <string name="online_mode_shift_title">Shift</string>
+    <string name="online_mode_shift_subtitle">3 fichas · desliza</string>
+    <string name="online_mode_clasico_title">Clásico</string>
+    <string name="online_mode_clasico_subtitle">3×3 tradicional</string>
+    <string name="online_action_create_room">Crear sala</string>
+    <string name="online_action_creating">Creando…</string>
+
+    <string name="online_join_section_title">Unirse con código</string>
+    <string name="online_join_placeholder">XK9P</string>
+    <string name="online_join_helper">4 letras o números (sin 0, O, 1, I, L)</string>
+    <string name="online_action_join_room">Unirse</string>
+    <string name="online_action_joining">Uniéndose…</string>
+
+    <string name="online_waiting_badge">Esperando rival…</string>
+    <string name="online_waiting_code_label">CÓDIGO DE SALA</string>
+    <string name="online_waiting_share_hint">Comparte este código para que tu amigo entre como O</string>
+    <string name="online_waiting_you_are_x">Juegas con X · %1$s</string>
+    <string name="online_action_copy_code">Copiar código</string>
+    <string name="online_action_code_copied">¡Copiado!</string>
+    <string name="online_action_cancel_room">Cancelar sala</string>
+
+    <string name="game_mode_tag_online">Sala %1$s</string>
+    <string name="online_you_badge">TÚ · %1$s</string>
+    <string name="game_hud_infinite_badge">Infinito</string>
+    <string name="game_hud_shift_badge">Shift</string>
+    <string name="online_rival_disconnected_banner">Rival desconectado · Esperando reconexión…</string>
+    <string name="online_turn_yours_place">Tu turno (%1$s) · Coloca ficha</string>
+    <string name="online_turn_yours_slide">Tu turno (%1$s) · Desliza ficha</string>
+    <string name="online_turn_yours_pick_empty">Tu turno (%1$s) · Elige casilla libre</string>
+    <string name="online_turn_opponent">Turno del rival (%1$s)…</string>
+    <string name="online_status_you_won">¡Ganaste la ronda!</string>
+    <string name="online_status_opponent_won">El rival (%1$s) gana la ronda</string>
+    <string name="online_rematch_request">Pedir revancha</string>
+    <string name="online_rematch_waiting">Esperando al rival…</string>
+    <string name="online_rematch_rival_requested_pill">¡El rival pidió revancha!</string>
+    <string name="online_rematch_accept">Aceptar revancha</string>
+    <string name="settings_online_leave_title">Salir de la sala online</string>
+    <string name="settings_online_leave_subtitle">Desconectar limpiamente y volver al inicio</string>
 </resources>

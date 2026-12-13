@@ -35,6 +35,8 @@ class ShiftDataStoreRepository(context: Context) : ShiftStatsRepository {
             lastMode = prefs[Keys.LAST_MODE] ?: UserPreferences.DEFAULT_MODE,
             lastDifficulty = prefs[Keys.LAST_DIFFICULTY] ?: UserPreferences.DEFAULT_DIFFICULTY,
             lastSeries = prefs[Keys.LAST_SERIES] ?: UserPreferences.DEFAULT_SERIES,
+            lastVariant = prefs[Keys.LAST_VARIANT] ?: UserPreferences.DEFAULT_VARIANT,
+            isBlitzEnabled = prefs[Keys.IS_BLITZ_ENABLED] ?: false,
             isSoundEnabled = prefs[Keys.IS_SOUND_ENABLED] ?: true,
             isHapticsEnabled = prefs[Keys.IS_HAPTICS_ENABLED] ?: true,
             reduceAnimations = prefs[Keys.REDUCE_ANIMATIONS] ?: false,
@@ -62,11 +64,19 @@ class ShiftDataStoreRepository(context: Context) : ShiftStatsRepository {
         )
     }
 
-    override suspend fun saveMatchConfig(mode: String, difficulty: String, series: String) {
+    override suspend fun saveMatchConfig(
+        mode: String,
+        difficulty: String,
+        series: String,
+        variant: String,
+        isBlitzEnabled: Boolean,
+    ) {
         dataStore.edit { prefs ->
             prefs[Keys.LAST_MODE] = mode
             prefs[Keys.LAST_DIFFICULTY] = difficulty
             prefs[Keys.LAST_SERIES] = series
+            prefs[Keys.LAST_VARIANT] = variant
+            prefs[Keys.IS_BLITZ_ENABLED] = isBlitzEnabled
         }
     }
 
@@ -185,6 +195,8 @@ class ShiftDataStoreRepository(context: Context) : ShiftStatsRepository {
         val LAST_MODE = stringPreferencesKey("last_mode")
         val LAST_DIFFICULTY = stringPreferencesKey("last_difficulty")
         val LAST_SERIES = stringPreferencesKey("last_series")
+        val LAST_VARIANT = stringPreferencesKey("last_variant")
+        val IS_BLITZ_ENABLED = booleanPreferencesKey("is_blitz_enabled")
         val IS_SOUND_ENABLED = booleanPreferencesKey("is_sound_enabled")
         val IS_HAPTICS_ENABLED = booleanPreferencesKey("is_haptics_enabled")
         val REDUCE_ANIMATIONS = booleanPreferencesKey("reduce_animations")

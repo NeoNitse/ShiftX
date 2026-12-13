@@ -12,6 +12,8 @@ data class GameState(
     val positionHistory: Map<String, Int> = emptyMap(),
     val currentPositionRepetitions: Int = 1,
     val gameMode: GameMode = GameMode.LOCAL_PVP,
+    val variant: GameVariant = GameVariant.SHIFT,
+    val timedOutPlayer: Player? = null,
 ) {
     init {
         require(board.size == BOARD_SIZE) {

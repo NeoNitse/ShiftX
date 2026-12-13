@@ -3,6 +3,7 @@ package com.sv.shiftxo.presentation.state
 import androidx.annotation.StringRes
 import com.sv.shiftxo.R
 import com.sv.shiftxo.domain.model.CpuDifficulty
+import com.sv.shiftxo.domain.model.GameVariant
 import com.sv.shiftxo.domain.model.GameMode as DomainGameMode
 
 enum class GameMode {
@@ -25,7 +26,21 @@ data class MatchConfig(
     val mode: GameMode = GameMode.VS_CPU,
     val cpuDifficulty: CpuDifficulty = CpuDifficulty.EASY,
     val series: MatchSeries = MatchSeries.BEST_OF_3,
+    val variant: GameVariant = GameVariant.SHIFT,
+    val isBlitzEnabled: Boolean = false,
 )
+
+@StringRes
+fun GameVariant.labelRes(): Int = when (this) {
+    GameVariant.SHIFT -> R.string.variant_shift_title
+    GameVariant.CLASSIC -> R.string.variant_classic_title
+}
+
+@StringRes
+fun GameVariant.subtitleRes(): Int = when (this) {
+    GameVariant.SHIFT -> R.string.variant_shift_subtitle
+    GameVariant.CLASSIC -> R.string.variant_classic_subtitle
+}
 
 @StringRes
 fun CpuDifficulty.labelRes(): Int = when (this) {

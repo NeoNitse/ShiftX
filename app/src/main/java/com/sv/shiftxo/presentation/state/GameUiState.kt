@@ -1,6 +1,7 @@
 package com.sv.shiftxo.presentation.state
 
 import com.sv.shiftxo.data.local.PlayerStats
+import com.sv.shiftxo.data.remote.OnlineRoomStatus
 import com.sv.shiftxo.domain.model.DailyPuzzle
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
@@ -54,7 +55,14 @@ data class GameUiState(
     val dailyStatus: DailyChallengeStatus = DailyChallengeStatus.IN_PROGRESS,
     val todayDateKey: String = "",
     val todayPuzzleNumber: Int = 1,
+    val blitzTotalMs: Long = DEFAULT_BLITZ_TOTAL_MS,
+    val blitzRemainingMs: Long = DEFAULT_BLITZ_TOTAL_MS,
+    val isBlitzTimerActive: Boolean = false,
+    val onlineState: OnlineUiState = OnlineUiState(),
 ) {
+    companion object {
+        const val DEFAULT_BLITZ_TOTAL_MS = 5_000L
+    }
     val remainingPiecesX: Int
         get() = (GameState.MAX_PIECES_PER_PLAYER - gameState.piecesCountFor(Player.X))
             .coerceAtLeast(0)
@@ -80,18 +88,30 @@ data class GameUiState(
         get() = todayDateKey.isNotEmpty() && playerStats.lastCompletedDailyDate == todayDateKey
 
     val isCpuTurn: Boolean
-        get() = (isDailyChallengeMode || matchConfig.mode == GameMode.VS_CPU) &&
+        get() = !onlineState.isOnlineMode &&
+            (isDailyChallengeMode || matchConfig.mode == GameMode.VS_CPU) &&
             gameState.currentPlayer == Player.O &&
             !gameState.isGameOver &&
             seriesWinner == null &&
             (!isDailyChallengeMode || dailyStatus == DailyChallengeStatus.IN_PROGRESS)
 
-    val isBoardInputEnabled: Boolean
-        get() = !isCpuThinking &&
-            !isCpuTurn &&
+    val isMyOnlineTurn: Boolean
+        get() = onlineState.isOnlineMode &&
+            onlineState.roomStatus == OnlineRoomStatus.JUGANDO &&
+            !onlineState.isSubmittingMove &&
             !gameState.isGameOver &&
-            seriesWinner == null &&
-            (!isDailyChallengeMode || dailyStatus == DailyChallengeStatus.IN_PROGRESS)
+            onlineState.myPlayer == gameState.currentPlayer
+
+    val isBoardInputEnabled: Boolean
+        get() = if (onlineState.isOnlineMode) {
+            isMyOnlineTurn
+        } else {
+            !isCpuThinking &&
+                !isCpuTurn &&
+                !gameState.isGameOver &&
+                seriesWinner == null &&
+                (!isDailyChallengeMode || dailyStatus == DailyChallengeStatus.IN_PROGRESS)
+        }
 }
 
 fun GameState.toUiPieces(roundId: Int = 0): List<UiPiece> {

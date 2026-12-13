@@ -3,6 +3,7 @@ package com.sv.shiftxo.domain.usecase
 import com.sv.shiftxo.domain.model.DrawReason
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
+import com.sv.shiftxo.domain.model.GameVariant
 import com.sv.shiftxo.domain.model.Player
 
 class HandleCellTapUseCase(
@@ -13,10 +14,56 @@ class HandleCellTapUseCase(
         if (state.isGameOver) return state
         if (cellIndex !in 0 until GameState.BOARD_SIZE) return state
 
+        if (state.variant == GameVariant.CLASSIC) {
+            return handleClassicPlacement(state, cellIndex)
+        }
+
         return when (state.phase) {
             GamePhase.PLACEMENT -> handlePlacement(state, cellIndex)
             GamePhase.MOVEMENT -> handleMovement(state, cellIndex)
         }
+    }
+
+    private fun handleClassicPlacement(state: GameState, cellIndex: Int): GameState {
+        if (state.board[cellIndex] != null) return state
+
+        val updatedBoard = state.board.toMutableList().apply {
+            this[cellIndex] = state.currentPlayer
+        }.toList()
+
+        val winResult = checkWinnerUseCase(updatedBoard)
+        if (winResult != null) {
+            return state.copy(
+                board = updatedBoard,
+                phase = GamePhase.PLACEMENT,
+                selectedCellIndex = null,
+                winner = winResult.winner,
+                winningLine = winResult.winningLine,
+                drawReason = null,
+                timedOutPlayer = null,
+            )
+        }
+
+        if (updatedBoard.none { it == null }) {
+            return state.copy(
+                board = updatedBoard,
+                phase = GamePhase.PLACEMENT,
+                selectedCellIndex = null,
+                winner = null,
+                winningLine = emptyList(),
+                drawReason = DrawReason.BOARD_FULL,
+                timedOutPlayer = null,
+            )
+        }
+
+        return state.copy(
+            board = updatedBoard,
+            currentPlayer = state.currentPlayer.opponent(),
+            phase = GamePhase.PLACEMENT,
+            selectedCellIndex = null,
+            drawReason = null,
+            timedOutPlayer = null,
+        )
     }
 
     private fun handlePlacement(state: GameState, cellIndex: Int): GameState {

@@ -130,6 +130,7 @@ fun BoardGrid(
     showVictoryParticles: Boolean = true,
     reduceAnimations: Boolean = false,
     highlightShiftTipPieces: Boolean = false,
+    fadingCells: Set<Int> = emptySet(),
     replayTrigger: Int = 0,
     choreographyCallbacks: BoardChoreographyCallbacks = BoardChoreographyCallbacks(),
 ) {
@@ -198,9 +199,9 @@ fun BoardGrid(
 
         celebrationVisible = false
         val winningMove = lastMove
-        val isMovedWin = winningMove?.fromIndex != null
+        val isMovedWin = winningMove?.fromIndex != null && gameState.timedOutPlayer == null
 
-        if (reduceAnimations) {
+        if (reduceAnimations || gameState.timedOutPlayer != null) {
             delay(100L)
         } else if (isMovedWin) {
             cometIntensity = 1.0f
@@ -246,6 +247,12 @@ fun BoardGrid(
 
     val readyHeartbeatState = if (isAwaitingMovementSelection) {
         rememberPulseState(durationMillis = 1350, previewValue = 0.45f, label = "readyPieceHeartbeat")
+    } else {
+        null
+    }
+
+    val fadingPulseState = if (fadingCells.isNotEmpty() && !gameState.isGameOver) {
+        rememberPulseState(durationMillis = 620, previewValue = 0.36f, label = "infiniteFadingPulse")
     } else {
         null
     }
@@ -717,6 +724,7 @@ fun BoardGrid(
                                     (gameState.selectedCellIndex == index || draggingOriginCell == index)
                                 val isAvailableTarget = hasAvailableDestinations && occupant == null
                                 val isDragHovered = hoveredCellIndex == index && isAvailableTarget
+                                val isFadingCell = !gameState.isGameOver && index in fadingCells
 
                                 val center = cellCenterPx(index)
 
@@ -729,7 +737,9 @@ fun BoardGrid(
                                     isAvailableTarget = isAvailableTarget,
                                     isDragHovered = isDragHovered,
                                     isWinningCell = isWinningCell,
+                                    isFadingCell = isFadingCell,
                                     pulseProvider = { destinationPulseState?.value ?: 0f },
+                                    fadingPulseProvider = { fadingPulseState?.value ?: 0f },
                                     lightColor = animatedLightColor,
                                     lightProximityProvider = {
                                         val lp = liveLightPosProvider()
@@ -790,9 +800,16 @@ fun BoardGrid(
                             gameState.selectedCellIndex == piece.cellIndex &&
                             !isDragged
                         val isWinningPiece = celebrationVisible && piece.cellIndex in gameState.winningLine
-                        val isDimmed = gameState.winner != null && celebrationVisible && !isWinningPiece
+                        val isDimmed = gameState.winner != null &&
+                            gameState.winningLine.isNotEmpty() &&
+                            celebrationVisible &&
+                            !isWinningPiece
                         val isMovableCandidate = isAwaitingMovementSelection &&
                             piece.player == gameState.currentPlayer
+                        val isFadingPiece = !gameState.isGameOver &&
+                            piece.cellIndex in fadingCells &&
+                            !isDragged &&
+                            !isSelected
                         val isExpressiveWinningGlide = lastMove?.isWinningMove == true &&
                             lastMove.pieceId == piece.id &&
                             lastMove.fromIndex != null &&
@@ -827,6 +844,8 @@ fun BoardGrid(
                             readyHeartbeatProvider = {
                                 if (isMovableCandidate) readyHeartbeatState?.value ?: 0f else 0f
                             },
+                            isFadingPiece = isFadingPiece,
+                            fadingPulseProvider = { fadingPulseState?.value ?: 0f },
                             reduceAnimations = reduceAnimations,
                         )
                     }
@@ -1152,7 +1171,9 @@ private fun RecessedBoardWell(
     isAvailableTarget: Boolean,
     isDragHovered: Boolean,
     isWinningCell: Boolean,
+    isFadingCell: Boolean,
     pulseProvider: () -> Float,
+    fadingPulseProvider: () -> Float,
     lightColor: Color,
     lightProximityProvider: () -> Float,
     modifier: Modifier = Modifier,
@@ -1160,6 +1181,9 @@ private fun RecessedBoardWell(
     val wellShape = RoundedCornerShape(CellCornerRadius)
     val activeAccent = currentPlayer.accentColor()
     val winnerAccent = winner?.accentColor() ?: activeAccent
+    val fadingDashEffect = remember {
+        PathEffect.dashPathEffect(floatArrayOf(9f, 7f), 0f)
+    }
 
     val cellPrefix = stringResource(R.string.a11y_board_cell_prefix, index + 1)
     val cellStateDesc = when {
@@ -1169,7 +1193,8 @@ private fun RecessedBoardWell(
     }
     val selectedSuffix = if (isSelected) stringResource(R.string.a11y_board_cell_selected) else ""
     val winningSuffix = if (isWinningCell) stringResource(R.string.a11y_board_cell_winning) else ""
-    val wellDescription = cellPrefix + cellStateDesc + selectedSuffix + winningSuffix
+    val fadingSuffix = if (isFadingCell) stringResource(R.string.a11y_board_cell_fading) else ""
+    val wellDescription = cellPrefix + cellStateDesc + selectedSuffix + winningSuffix + fadingSuffix
 
     val selectedTintAlphaState = animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
@@ -1339,6 +1364,18 @@ private fun RecessedBoardWell(
                     style = Stroke(width = highlightStroke),
                 )
             }
+
+            if (isFadingCell && occupant != null && winningTintAlpha <= 0.01f) {
+                val fadePulse = fadingPulseProvider().coerceIn(0f, 1f)
+                val fadeStroke = 1.6.dp.toPx()
+                drawRoundRect(
+                    color = occupant.accentColor().copy(alpha = (0.28f + 0.54f * fadePulse).coerceIn(0f, 0.9f)),
+                    topLeft = Offset(fadeStroke / 2f, fadeStroke / 2f),
+                    size = Size(size.width - fadeStroke, size.height - fadeStroke),
+                    cornerRadius = cornerRadius,
+                    style = Stroke(width = fadeStroke, pathEffect = fadingDashEffect),
+                )
+            }
         }
     }
 }
@@ -1397,6 +1434,8 @@ private fun AnimatedBoardPiece(
     peekReleaseDelta: () -> Offset,
     consumeReleaseDelta: () -> Offset,
     readyHeartbeatProvider: () -> Float,
+    isFadingPiece: Boolean,
+    fadingPulseProvider: () -> Float,
     reduceAnimations: Boolean,
 ) {
     val isPreview = LocalInspectionMode.current
@@ -1547,13 +1586,27 @@ private fun AnimatedBoardPiece(
                 }
 
                 val combinedScale = entryScale.value * stateScaleState.value * readyBreath * replayScaleMult
-                scaleX = combinedScale
-                scaleY = combinedScale
+                val fadingScale = if (isFadingPiece && !reduceAnimations) {
+                    0.94f + 0.06f * fadingPulseProvider().coerceIn(0f, 1f)
+                } else {
+                    1f
+                }
+                val fadingAlpha = if (isFadingPiece) {
+                    if (reduceAnimations) {
+                        0.48f
+                    } else {
+                        0.28f + 0.62f * fadingPulseProvider().coerceIn(0f, 1f)
+                    }
+                } else {
+                    1f
+                }
+                scaleX = combinedScale * fadingScale
+                scaleY = combinedScale * fadingScale
                 translationX = activeDelta.x + replayOffsetX
                 translationY = activeDelta.y + replayOffsetY -
                     (selectLiftUpPx * liftFractionState.value) -
                     (dragExtraLiftUpPx * dragLiftFractionState.value)
-                alpha = entryAlpha.value * dimAlphaState.value * replayAlphaMult
+                alpha = entryAlpha.value * dimAlphaState.value * replayAlphaMult * fadingAlpha
             },
         contentAlignment = Alignment.Center,
     ) {

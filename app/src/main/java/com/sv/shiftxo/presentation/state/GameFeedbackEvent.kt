@@ -10,4 +10,5 @@ sealed interface GameFeedbackEvent {
     data class RoundWon(val winner: Player) : GameFeedbackEvent
     data object RoundLost : GameFeedbackEvent
     data object RoundDrawn : GameFeedbackEvent
+    data object BlitzWarningTick : GameFeedbackEvent
 }

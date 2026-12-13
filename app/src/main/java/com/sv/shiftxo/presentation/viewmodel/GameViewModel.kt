@@ -6,11 +6,24 @@ import com.sv.shiftxo.data.local.DailyDateInfo
 import com.sv.shiftxo.data.local.DailyDateProvider
 import com.sv.shiftxo.data.local.InMemoryShiftStatsRepository
 import com.sv.shiftxo.data.local.ShiftStatsRepository
+import com.sv.shiftxo.data.remote.NoOpOnlineRoomRepository
+import com.sv.shiftxo.data.remote.OnlineGameMode
+import com.sv.shiftxo.data.remote.OnlineRoomRepository
+import com.sv.shiftxo.data.remote.OnlineRoomStatus
+import com.sv.shiftxo.data.remote.OnlineSeat
+import com.sv.shiftxo.data.remote.OnlineSessionHandle
+import com.sv.shiftxo.data.remote.SalaFirebase
+import com.sv.shiftxo.data.remote.fadingCellForO
+import com.sv.shiftxo.data.remote.fadingCellForX
+import com.sv.shiftxo.data.remote.forSeat
+import com.sv.shiftxo.data.remote.toDomainGameState
 import com.sv.shiftxo.domain.model.CpuDifficulty
 import com.sv.shiftxo.domain.model.DailyPuzzle
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
+import com.sv.shiftxo.domain.model.GameVariant
 import com.sv.shiftxo.domain.model.Player
+import com.sv.shiftxo.domain.usecase.ApplyTimeoutUseCase
 import com.sv.shiftxo.domain.usecase.CheckWinnerUseCase
 import com.sv.shiftxo.domain.usecase.ComputeCpuMoveUseCase
 import com.sv.shiftxo.domain.usecase.GetDailyPuzzleUseCase
@@ -23,8 +36,10 @@ import com.sv.shiftxo.presentation.state.LandingPulse
 import com.sv.shiftxo.presentation.state.LastMove
 import com.sv.shiftxo.presentation.state.MatchConfig
 import com.sv.shiftxo.presentation.state.MatchSeries
+import com.sv.shiftxo.presentation.state.OnlineUiState
 import com.sv.shiftxo.presentation.state.UiPiece
 import com.sv.shiftxo.presentation.state.toUiPieces
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,37 +66,59 @@ class GameViewModel(
     private val repository: ShiftStatsRepository = InMemoryShiftStatsRepository(),
     private val getDailyPuzzleUseCase: GetDailyPuzzleUseCase = GetDailyPuzzleUseCase(),
     private val dateProvider: DailyDateProvider = DailyDateProvider(),
+    private val applyTimeoutUseCase: ApplyTimeoutUseCase = ApplyTimeoutUseCase(),
+    private val onlineRepository: OnlineRoomRepository = NoOpOnlineRoomRepository(),
+    coroutineDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) : ViewModel() {
 
     constructor(
         repository: ShiftStatsRepository = InMemoryShiftStatsRepository(),
+        onlineRepository: OnlineRoomRepository = NoOpOnlineRoomRepository(),
+        coroutineDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     ) : this(
         checkWinnerUseCase = CheckWinnerUseCase(),
         repository = repository,
+        onlineRepository = onlineRepository,
+        coroutineDispatcher = coroutineDispatcher,
     )
 
     private constructor(
         checkWinnerUseCase: CheckWinnerUseCase,
         repository: ShiftStatsRepository,
+        onlineRepository: OnlineRoomRepository,
+        coroutineDispatcher: CoroutineDispatcher,
     ) : this(
         checkWinnerUseCase = checkWinnerUseCase,
         handleCellTapUseCase = HandleCellTapUseCase(checkWinnerUseCase),
         repository = repository,
+        onlineRepository = onlineRepository,
+        coroutineDispatcher = coroutineDispatcher,
     )
 
     private constructor(
         checkWinnerUseCase: CheckWinnerUseCase,
         handleCellTapUseCase: HandleCellTapUseCase,
         repository: ShiftStatsRepository,
+        onlineRepository: OnlineRoomRepository,
+        coroutineDispatcher: CoroutineDispatcher,
     ) : this(
         checkWinnerUseCase = checkWinnerUseCase,
         handleCellTapUseCase = handleCellTapUseCase,
         computeCpuMoveUseCase = ComputeCpuMoveUseCase(handleCellTapUseCase),
         repository = repository,
+        onlineRepository = onlineRepository,
+        coroutineDispatcher = coroutineDispatcher,
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + coroutineDispatcher)
     private var cpuTurnJob: Job? = null
+    private var blitzTimerJob: Job? = null
+    private var onlineRoomJob: Job? = null
+    private var lastProcessedOnlineSequence: Int? = null
+    private var onlinePieceMintCounter: Int = 0
+    private var savedLocalMatchConfig: MatchConfig? = null
+    private var isTimerPaused: Boolean = false
+    private var isReplayActive: Boolean = false
 
     private var roundCounter: Int = 0
     private var landingCounter: Int = 0
@@ -126,21 +163,29 @@ class GameViewModel(
                 ?: CpuDifficulty.EASY
             val restoredSeries = MatchSeries.entries.firstOrNull { it.name == prefs.lastSeries }
                 ?: MatchSeries.BEST_OF_3
+            val restoredVariant = GameVariant.entries.firstOrNull { it.name == prefs.lastVariant }
+                ?: GameVariant.SHIFT
             val restoredConfig = MatchConfig(
                 mode = restoredMode,
                 cpuDifficulty = restoredDifficulty,
                 series = restoredSeries,
+                variant = restoredVariant,
+                isBlitzEnabled = prefs.isBlitzEnabled,
             )
 
             _uiState.update { current ->
                 val isBoardPristine = !current.isDailyChallengeMode &&
+                    !current.onlineState.isOnlineMode &&
                     current.pieces.isEmpty() &&
                     current.scoreX == 0 &&
                     current.scoreO == 0
                 current.copy(
                     matchConfig = if (isBoardPristine) restoredConfig else current.matchConfig,
                     gameState = if (isBoardPristine) {
-                        current.gameState.copy(gameMode = restoredConfig.mode.toDomainMode())
+                        current.gameState.copy(
+                            gameMode = restoredConfig.mode.toDomainMode(),
+                            variant = restoredConfig.variant,
+                        )
                     } else {
                         current.gameState
                     },
@@ -160,7 +205,14 @@ class GameViewModel(
     }
 
     fun startNewMatch(config: MatchConfig) {
+        if (_uiState.value.onlineState.isOnlineMode) {
+            detachActiveOnlineRoom()
+            savedLocalMatchConfig = null
+        }
         cancelCpuTurn()
+        cancelBlitzTimer(resetRemaining = true)
+        isTimerPaused = false
+        isReplayActive = false
         roundCounter++
         roundMoveCount = 0
         _uiState.update { current ->
@@ -168,6 +220,7 @@ class GameViewModel(
                 gameState = GameState(
                     currentPlayer = Player.X,
                     gameMode = config.mode.toDomainMode(),
+                    variant = config.variant,
                 ),
                 pieces = emptyList(),
                 lastMove = null,
@@ -186,6 +239,10 @@ class GameViewModel(
                 dailyMovesUsed = 0,
                 dailyAttempts = 1,
                 dailyStatus = DailyChallengeStatus.IN_PROGRESS,
+                blitzTotalMs = BLITZ_TURN_DURATION_MS,
+                blitzRemainingMs = BLITZ_TURN_DURATION_MS,
+                isBlitzTimerActive = false,
+                onlineState = OnlineUiState(),
             )
         }
         scope.launch {
@@ -193,12 +250,22 @@ class GameViewModel(
                 mode = config.mode.name,
                 difficulty = config.cpuDifficulty.name,
                 series = config.series.name,
+                variant = config.variant.name,
+                isBlitzEnabled = config.isBlitzEnabled,
             )
         }
+        syncBlitzTimer(resetFull = true)
     }
 
     fun startDailyChallenge() {
+        if (_uiState.value.onlineState.isOnlineMode) {
+            detachActiveOnlineRoom()
+            savedLocalMatchConfig = null
+        }
         cancelCpuTurn()
+        cancelBlitzTimer(resetRemaining = true)
+        isTimerPaused = false
+        isReplayActive = false
         val dateInfo = dateProvider.currentDateInfo()
         activeDailyDateInfo = dateInfo
         val puzzle = getDailyPuzzleUseCase(
@@ -223,12 +290,16 @@ class GameViewModel(
                 dailyStatus = DailyChallengeStatus.IN_PROGRESS,
                 todayDateKey = dateInfo.todayDateKey,
                 todayPuzzleNumber = puzzle.puzzleNumber,
+                blitzRemainingMs = BLITZ_TURN_DURATION_MS,
+                isBlitzTimerActive = false,
+                onlineState = OnlineUiState(),
             )
         }
     }
 
     fun retryDailyChallenge() {
         cancelCpuTurn()
+        cancelBlitzTimer(resetRemaining = true)
         val puzzle = _uiState.value.dailyPuzzle ?: return
         val initialState = puzzle.toInitialGameState()
         roundCounter++
@@ -262,8 +333,32 @@ class GameViewModel(
     }
 
     fun onExitToHome() {
+        if (_uiState.value.onlineState.isOnlineMode) {
+            leaveOnlineRoom(exitOnlineMode = true)
+        }
         cancelCpuTurn()
+        cancelBlitzTimer(resetRemaining = true)
         refreshDailyMetadata()
+    }
+
+    fun onSetTimerPaused(paused: Boolean) {
+        if (isTimerPaused == paused) return
+        isTimerPaused = paused
+        if (paused) {
+            cancelBlitzTimer(resetRemaining = false)
+        } else {
+            syncBlitzTimer(resetFull = false)
+        }
+    }
+
+    fun onSetReplayActive(active: Boolean) {
+        if (isReplayActive == active) return
+        isReplayActive = active
+        if (active) {
+            cancelBlitzTimer(resetRemaining = false)
+        } else {
+            syncBlitzTimer(resetFull = false)
+        }
     }
 
     private fun refreshDailyMetadata() {
@@ -283,14 +378,23 @@ class GameViewModel(
 
     fun onCellTap(index: Int) {
         val snapshot = _uiState.value
+        if (snapshot.onlineState.isOnlineMode) {
+            handleOnlineCellTap(snapshot, index)
+            return
+        }
         if (isHumanInputBlocked(snapshot)) return
-        val wasMovementPhase = snapshot.gameState.phase == GamePhase.MOVEMENT && !snapshot.isDailyChallengeMode
-        val changed = applyCellTapInternal(index)
-        if (changed) {
+        val wasMovementPhase = snapshot.gameState.phase == GamePhase.MOVEMENT &&
+            snapshot.gameState.variant == GameVariant.SHIFT &&
+            !snapshot.isDailyChallengeMode
+        val outcome = applyCellTapInternal(index)
+        if (outcome.stateChanged) {
             if (wasMovementPhase) {
                 markShiftTipSeenIfNeeded()
             }
-            scheduleCpuTurnIfNeeded()
+            if (outcome.moveCompleted) {
+                scheduleCpuTurnIfNeeded()
+                syncBlitzTimer(resetFull = true)
+            }
         }
     }
 
@@ -324,7 +428,12 @@ class GameViewModel(
 
     fun onDragMove(fromIndex: Int, toIndex: Int) {
         if (fromIndex == toIndex) return
-        if (isHumanInputBlocked(_uiState.value)) return
+        val initialSnapshot = _uiState.value
+        if (initialSnapshot.onlineState.isOnlineMode) {
+            handleOnlineDragMove(initialSnapshot, fromIndex, toIndex)
+            return
+        }
+        if (isHumanInputBlocked(initialSnapshot)) return
 
         var eventsToEmit: List<GameFeedbackEvent> = emptyList()
         var moveCompleted = false
@@ -492,11 +601,17 @@ class GameViewModel(
 
         if (moveCompleted) {
             scheduleCpuTurnIfNeeded()
+            syncBlitzTimer(resetFull = true)
         }
     }
 
     fun onPlayAgain() {
+        if (_uiState.value.onlineState.isOnlineMode) {
+            requestOnlineRematch()
+            return
+        }
         cancelCpuTurn()
+        cancelBlitzTimer(resetRemaining = true)
         roundCounter++
         roundMoveCount = 0
         _uiState.update { current ->
@@ -505,19 +620,24 @@ class GameViewModel(
                 gameState = GameState(
                     currentPlayer = nextStarter,
                     gameMode = current.matchConfig.mode.toDomainMode(),
+                    variant = current.matchConfig.variant,
                 ),
                 pieces = emptyList(),
                 lastMove = null,
                 lastLanding = null,
                 startingPlayer = nextStarter,
                 isCpuThinking = false,
+                blitzRemainingMs = BLITZ_TURN_DURATION_MS,
+                isBlitzTimerActive = false,
             )
         }
         scheduleCpuTurnIfNeeded()
+        syncBlitzTimer(resetFull = true)
     }
 
     fun onResetScores() {
         cancelCpuTurn()
+        cancelBlitzTimer(resetRemaining = true)
         roundCounter++
         roundMoveCount = 0
         _uiState.update { current ->
@@ -525,6 +645,7 @@ class GameViewModel(
                 gameState = GameState(
                     currentPlayer = Player.X,
                     gameMode = current.matchConfig.mode.toDomainMode(),
+                    variant = current.matchConfig.variant,
                 ),
                 pieces = emptyList(),
                 lastMove = null,
@@ -537,8 +658,11 @@ class GameViewModel(
                 seriesWinner = null,
                 seriesRoundsPlayed = 0,
                 seriesTotalMoves = 0,
+                blitzRemainingMs = BLITZ_TURN_DURATION_MS,
+                isBlitzTimerActive = false,
             )
         }
+        syncBlitzTimer(resetFull = true)
     }
 
     fun onToggleSound() {
@@ -575,7 +699,10 @@ class GameViewModel(
     }
 
     override fun onCleared() {
+        onlineRoomJob?.cancel()
+        onlineRoomJob = null
         cancelCpuTurn()
+        cancelBlitzTimer(resetRemaining = false)
         scope.cancel()
         super.onCleared()
     }
@@ -681,6 +808,9 @@ class GameViewModel(
     }
 
     private fun isHumanInputBlocked(state: GameUiState): Boolean {
+        if (state.onlineState.isOnlineMode) {
+            return !state.isMyOnlineTurn
+        }
         if (state.isCpuThinking) return true
         if (state.seriesWinner != null) return true
         if (state.gameState.isGameOver) return true
@@ -695,7 +825,12 @@ class GameViewModel(
         return false
     }
 
-    private fun applyCellTapInternal(index: Int): Boolean {
+    private data class TapOutcome(
+        val stateChanged: Boolean,
+        val moveCompleted: Boolean,
+    )
+
+    private fun applyCellTapInternal(index: Int): TapOutcome {
         var eventsToEmit: List<GameFeedbackEvent> = emptyList()
         var moveCompleted = false
         var stateChanged = false
@@ -857,11 +992,12 @@ class GameViewModel(
         completedRoundStats?.let { persistCompletedRound(it) }
         dailySolvedInfo?.let { persistDailyChallengeSolved(it) }
         eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
-        return stateChanged
+        return TapOutcome(stateChanged = stateChanged, moveCompleted = moveCompleted)
     }
 
     private fun scheduleCpuTurnIfNeeded() {
         val snapshot = _uiState.value
+        if (snapshot.onlineState.isOnlineMode) return
         val cpuActive = if (snapshot.isDailyChallengeMode) {
             snapshot.dailyStatus == DailyChallengeStatus.IN_PROGRESS
         } else {
@@ -871,6 +1007,7 @@ class GameViewModel(
         if (snapshot.gameState.currentPlayer != Player.O) return
         if (snapshot.gameState.isGameOver || snapshot.seriesWinner != null) return
 
+        cancelBlitzTimer(resetRemaining = true)
         cpuTurnJob?.cancel()
         val roundToken = roundCounter
 
@@ -917,7 +1054,163 @@ class GameViewModel(
             }
 
             _uiState.update { it.copy(isCpuThinking = false) }
+            syncBlitzTimer(resetFull = true)
         }
+    }
+
+    private fun isBlitzEligible(state: GameUiState): Boolean {
+        if (state.onlineState.isOnlineMode) return false
+        if (!state.matchConfig.isBlitzEnabled) return false
+        if (state.isDailyChallengeMode) return false
+        if (state.gameState.isGameOver || state.seriesWinner != null) return false
+        if (state.isCpuThinking || isTimerPaused || isReplayActive) return false
+        return state.matchConfig.mode == GameMode.LOCAL_TWO_PLAYERS ||
+            state.gameState.currentPlayer == Player.X
+    }
+
+    private fun syncBlitzTimer(resetFull: Boolean) {
+        val snapshot = _uiState.value
+        if (!isBlitzEligible(snapshot)) {
+            cancelBlitzTimer(resetRemaining = resetFull && !snapshot.gameState.isGameOver)
+            return
+        }
+
+        val initialRemainingMs = if (resetFull) {
+            BLITZ_TURN_DURATION_MS
+        } else {
+            snapshot.blitzRemainingMs.coerceIn(0L, BLITZ_TURN_DURATION_MS)
+        }
+
+        if (initialRemainingMs <= 0L) {
+            handleBlitzTimeout(roundCounter)
+            return
+        }
+
+        blitzTimerJob?.cancel()
+        val roundToken = roundCounter
+        val turnPlayer = snapshot.gameState.currentPlayer
+
+        _uiState.update {
+            it.copy(
+                blitzTotalMs = BLITZ_TURN_DURATION_MS,
+                blitzRemainingMs = initialRemainingMs,
+                isBlitzTimerActive = true,
+            )
+        }
+
+        blitzTimerJob = scope.launch {
+            val startMonoMs = System.nanoTime() / 1_000_000L
+            var warnedTwoSec = initialRemainingMs <= 2_000L
+            var warnedOneSec = initialRemainingMs <= 1_000L
+
+            while (isActive) {
+                delay(BLITZ_TICK_MS)
+                val current = _uiState.value
+                if (roundCounter != roundToken ||
+                    current.gameState.currentPlayer != turnPlayer ||
+                    !isBlitzEligible(current)
+                ) {
+                    _uiState.update { it.copy(isBlitzTimerActive = false) }
+                    return@launch
+                }
+
+                val elapsedMs = (System.nanoTime() / 1_000_000L) - startMonoMs
+                val remainingMs = (initialRemainingMs - elapsedMs).coerceAtLeast(0L)
+
+                if (!warnedTwoSec && remainingMs <= 2_000L && remainingMs > 0L) {
+                    warnedTwoSec = true
+                    _feedbackEvents.tryEmit(GameFeedbackEvent.BlitzWarningTick)
+                } else if (!warnedOneSec && remainingMs <= 1_000L && remainingMs > 0L) {
+                    warnedOneSec = true
+                    _feedbackEvents.tryEmit(GameFeedbackEvent.BlitzWarningTick)
+                }
+
+                if (remainingMs <= 0L) {
+                    handleBlitzTimeout(roundToken)
+                    return@launch
+                } else {
+                    _uiState.update { it.copy(blitzRemainingMs = remainingMs) }
+                }
+            }
+        }
+    }
+
+    private fun cancelBlitzTimer(resetRemaining: Boolean) {
+        blitzTimerJob?.cancel()
+        blitzTimerJob = null
+        _uiState.update { current ->
+            val nextRemaining = if (resetRemaining) BLITZ_TURN_DURATION_MS else current.blitzRemainingMs
+            if (current.isBlitzTimerActive || current.blitzRemainingMs != nextRemaining) {
+                current.copy(
+                    blitzRemainingMs = nextRemaining,
+                    isBlitzTimerActive = false,
+                )
+            } else {
+                current
+            }
+        }
+    }
+
+    private fun handleBlitzTimeout(roundToken: Int) {
+        blitzTimerJob?.cancel()
+        blitzTimerJob = null
+
+        var completedRoundStats: CompletedRoundStats? = null
+        var terminalEvent: GameFeedbackEvent? = null
+
+        _uiState.update { current ->
+            completedRoundStats = null
+            terminalEvent = null
+
+            if (roundCounter != roundToken) return@update current
+            if (current.isDailyChallengeMode || !current.matchConfig.isBlitzEnabled) return@update current
+            if (current.gameState.isGameOver || current.seriesWinner != null || current.isCpuThinking) {
+                return@update current.copy(isBlitzTimerActive = false)
+            }
+
+            val timedOutState = applyTimeoutUseCase(current.gameState)
+            val newWinner = timedOutState.winner ?: return@update current.copy(isBlitzTimerActive = false)
+
+            val newScoreX = if (newWinner == Player.X) current.scoreX + 1 else current.scoreX
+            val newScoreO = if (newWinner == Player.O) current.scoreO + 1 else current.scoreO
+            val seriesWinner = resolveSeriesWinner(
+                currentSeriesWinner = current.seriesWinner,
+                targetWins = current.matchConfig.series.targetWins,
+                scoreX = newScoreX,
+                scoreO = newScoreO,
+            )
+
+            completedRoundStats = CompletedRoundStats(
+                mode = current.matchConfig.mode,
+                difficulty = current.matchConfig.cpuDifficulty,
+                winner = newWinner,
+                humanWonCpuSeries = current.seriesWinner == null &&
+                    seriesWinner == Player.X &&
+                    current.matchConfig.mode == GameMode.VS_CPU,
+            )
+
+            val isCpuDefeat = current.matchConfig.mode == GameMode.VS_CPU && newWinner == Player.O
+            terminalEvent = if (isCpuDefeat) {
+                GameFeedbackEvent.RoundLost
+            } else {
+                GameFeedbackEvent.RoundWon(newWinner)
+            }
+
+            current.copy(
+                gameState = timedOutState,
+                lastMove = null,
+                scoreX = newScoreX,
+                scoreO = newScoreO,
+                seriesWinner = seriesWinner,
+                seriesRoundsPlayed = current.seriesRoundsPlayed + 1,
+                completedRounds = current.completedRounds + 1,
+                blitzRemainingMs = 0L,
+                isBlitzTimerActive = false,
+            )
+        }
+
+        completedRoundStats?.let { persistCompletedRound(it) }
+        terminalEvent?.let { _feedbackEvents.tryEmit(it) }
     }
 
     private fun cancelCpuTurn() {
@@ -1038,9 +1331,852 @@ class GameViewModel(
         )
     }
 
+    // region Online Multiplayer (Paso 2)
+
+    fun enterOnlineLobby() {
+        cancelCpuTurn()
+        cancelBlitzTimer(resetRemaining = true)
+        if (savedLocalMatchConfig == null && !_uiState.value.onlineState.isOnlineMode) {
+            savedLocalMatchConfig = _uiState.value.matchConfig
+        }
+        _uiState.update { current ->
+            current.copy(
+                isDailyChallengeMode = false,
+                onlineState = current.onlineState.copy(
+                    isOnlineMode = true,
+                    errorMessage = null,
+                ),
+            )
+        }
+        scope.launch {
+            onlineRepository.ensureSignedIn()
+                .onSuccess { uid ->
+                    _uiState.update { current ->
+                        if (!current.onlineState.isOnlineMode) {
+                            current
+                        } else {
+                            current.copy(
+                                onlineState = current.onlineState.copy(currentUid = uid),
+                            )
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update { current ->
+                        if (!current.onlineState.isOnlineMode) {
+                            current
+                        } else {
+                            current.copy(
+                                onlineState = current.onlineState.copy(errorMessage = error.message),
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun onSelectOnlineLobbyMode(mode: OnlineGameMode) {
+        _uiState.update { current ->
+            current.copy(
+                onlineState = current.onlineState.copy(
+                    selectedLobbyMode = mode,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    fun onClearOnlineError() {
+        _uiState.update { current ->
+            if (current.onlineState.errorMessage == null) {
+                current
+            } else {
+                current.copy(onlineState = current.onlineState.copy(errorMessage = null))
+            }
+        }
+    }
+
+    fun createOnlineRoom(
+        mode: OnlineGameMode = _uiState.value.onlineState.selectedLobbyMode,
+        playerName: String = "Jugador X",
+    ) {
+        if (_uiState.value.onlineState.isLoading) return
+        detachActiveOnlineRoom()
+        cancelCpuTurn()
+        cancelBlitzTimer(resetRemaining = true)
+        if (savedLocalMatchConfig == null && !_uiState.value.onlineState.isOnlineMode) {
+            savedLocalMatchConfig = _uiState.value.matchConfig
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                isDailyChallengeMode = false,
+                onlineState = current.onlineState.copy(
+                    isOnlineMode = true,
+                    selectedLobbyMode = mode,
+                    isLoading = true,
+                    errorMessage = null,
+                ),
+            )
+        }
+
+        scope.launch {
+            onlineRepository.createRoom(mode = mode, playerName = playerName)
+                .onSuccess { handle ->
+                    startObservingOnlineRoom(handle)
+                }
+                .onFailure { error ->
+                    _uiState.update { current ->
+                        current.copy(
+                            onlineState = current.onlineState.copy(
+                                isLoading = false,
+                                errorMessage = error.message,
+                            ),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun joinOnlineRoom(
+        rawCode: String,
+        playerName: String = "Jugador O",
+    ) {
+        if (_uiState.value.onlineState.isLoading) return
+        detachActiveOnlineRoom()
+        cancelCpuTurn()
+        cancelBlitzTimer(resetRemaining = true)
+        if (savedLocalMatchConfig == null && !_uiState.value.onlineState.isOnlineMode) {
+            savedLocalMatchConfig = _uiState.value.matchConfig
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                isDailyChallengeMode = false,
+                onlineState = current.onlineState.copy(
+                    isOnlineMode = true,
+                    isLoading = true,
+                    errorMessage = null,
+                ),
+            )
+        }
+
+        scope.launch {
+            onlineRepository.joinRoom(rawCode = rawCode, playerName = playerName)
+                .onSuccess { handle ->
+                    startObservingOnlineRoom(handle)
+                }
+                .onFailure { error ->
+                    _uiState.update { current ->
+                        current.copy(
+                            onlineState = current.onlineState.copy(
+                                isLoading = false,
+                                errorMessage = error.message,
+                            ),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun leaveOnlineRoom(exitOnlineMode: Boolean = false) {
+        val previousOnline = _uiState.value.onlineState
+        detachActiveOnlineRoom()
+        val restoredConfig = savedLocalMatchConfig ?: _uiState.value.matchConfig
+        if (exitOnlineMode) {
+            savedLocalMatchConfig = null
+        }
+
+        roundCounter++
+        roundMoveCount = 0
+        _uiState.update { current ->
+            current.copy(
+                gameState = GameState(
+                    currentPlayer = Player.X,
+                    gameMode = restoredConfig.mode.toDomainMode(),
+                    variant = restoredConfig.variant,
+                ),
+                pieces = emptyList(),
+                lastMove = null,
+                lastLanding = null,
+                matchConfig = restoredConfig,
+                scoreX = 0,
+                scoreO = 0,
+                draws = 0,
+                startingPlayer = Player.X,
+                isCpuThinking = false,
+                seriesWinner = null,
+                seriesRoundsPlayed = 0,
+                seriesTotalMoves = 0,
+                onlineState = if (exitOnlineMode) {
+                    OnlineUiState()
+                } else {
+                    OnlineUiState(
+                        isOnlineMode = true,
+                        selectedLobbyMode = previousOnline.selectedLobbyMode,
+                        currentUid = previousOnline.currentUid,
+                    )
+                },
+            )
+        }
+    }
+
+    fun requestOnlineRematch() {
+        val online = _uiState.value.onlineState
+        if (!online.isOnlineMode) return
+        if (online.roomStatus != OnlineRoomStatus.TERMINADA) return
+        if (online.myWantsRematch || online.isRequestingRematch) return
+        val seat = online.mySeat ?: return
+        val code = online.roomCode.ifEmpty { return }
+
+        _uiState.update { current ->
+            current.copy(
+                onlineState = current.onlineState.copy(
+                    isRequestingRematch = true,
+                    errorMessage = null,
+                ),
+            )
+        }
+
+        scope.launch {
+            onlineRepository.requestRematch(roomCode = code, seat = seat)
+                .onSuccess {
+                    _uiState.update { current ->
+                        current.copy(
+                            onlineState = current.onlineState.copy(isRequestingRematch = false),
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update { current ->
+                        current.copy(
+                            onlineState = current.onlineState.copy(
+                                isRequestingRematch = false,
+                                errorMessage = error.message,
+                            ),
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun startObservingOnlineRoom(handle: OnlineSessionHandle) {
+        onlineRoomJob?.cancel()
+        roundCounter++
+        roundMoveCount = 0
+        onlinePieceMintCounter = 0
+        lastProcessedOnlineSequence = null
+
+        val onlineMatchConfig = MatchConfig(
+            mode = GameMode.LOCAL_TWO_PLAYERS,
+            series = MatchSeries.FREE,
+            variant = handle.mode.toDomainVariant(),
+            isBlitzEnabled = false,
+        )
+
+        _uiState.update { current ->
+            current.copy(
+                gameState = GameState(
+                    currentPlayer = Player.X,
+                    gameMode = onlineMatchConfig.mode.toDomainMode(),
+                    variant = onlineMatchConfig.variant,
+                ),
+                pieces = emptyList(),
+                lastMove = null,
+                lastLanding = null,
+                matchConfig = onlineMatchConfig,
+                scoreX = 0,
+                scoreO = 0,
+                draws = 0,
+                startingPlayer = Player.X,
+                isCpuThinking = false,
+                seriesWinner = null,
+                seriesRoundsPlayed = 0,
+                seriesTotalMoves = 0,
+                isDailyChallengeMode = false,
+                blitzRemainingMs = BLITZ_TURN_DURATION_MS,
+                isBlitzTimerActive = false,
+                onlineState = current.onlineState.copy(
+                    isOnlineMode = true,
+                    selectedLobbyMode = handle.mode,
+                    isLoading = false,
+                    isSubmittingMove = false,
+                    isRequestingRematch = false,
+                    errorMessage = null,
+                    currentUid = handle.userId,
+                    roomCode = handle.roomCode,
+                    mySeat = handle.seat,
+                    onlineMode = handle.mode,
+                    roomStatus = OnlineRoomStatus.ESPERANDO,
+                    lastSequence = 0,
+                    fadingCellX = null,
+                    fadingCellO = null,
+                ),
+            )
+        }
+
+        onlineRoomJob = scope.launch {
+            try {
+                onlineRepository.observeRoom(
+                    roomCode = handle.roomCode,
+                    seat = handle.seat,
+                ).collect { sala ->
+                    handleOnlineRoomSnapshot(handle = handle, sala = sala)
+                }
+            } catch (error: Throwable) {
+                if (isActive) {
+                    _uiState.update { current ->
+                        if (!current.onlineState.isOnlineMode || current.onlineState.roomCode != handle.roomCode) {
+                            current
+                        } else {
+                            current.copy(
+                                onlineState = current.onlineState.copy(
+                                    isLoading = false,
+                                    isSubmittingMove = false,
+                                    isRequestingRematch = false,
+                                    errorMessage = error.message,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleOnlineRoomSnapshot(
+        handle: OnlineSessionHandle,
+        sala: SalaFirebase,
+    ) {
+        val mode = OnlineGameMode.fromFirebase(sala.modo)
+        val incomingSeq = sala.partida.ultimoMovimiento.secuencia
+        val prevSeq = lastProcessedOnlineSequence
+
+        val myJugador = sala.jugadores.forSeat(handle.seat)
+        val opponentJugador = sala.jugadores.forSeat(handle.seat.opponent())
+        val opponentJoined = opponentJugador.id.isNotEmpty()
+        val fadingX = sala.partida.fadingCellForX(mode)
+        val fadingO = sala.partida.fadingCellForO(mode)
+
+        fun OnlineUiState.withRoomMetadata(
+            clearSubmitting: Boolean,
+            clearRematchRequesting: Boolean,
+        ): OnlineUiState = copy(
+            isOnlineMode = true,
+            isLoading = false,
+            isSubmittingMove = if (clearSubmitting) false else isSubmittingMove,
+            isRequestingRematch = if (clearRematchRequesting) false else isRequestingRematch,
+            currentUid = handle.userId,
+            roomCode = handle.roomCode,
+            mySeat = handle.seat,
+            onlineMode = mode,
+            roomStatus = sala.estado,
+            playerXName = sala.jugadores.x.nombre.ifEmpty { "Jugador X" },
+            playerOName = sala.jugadores.o.nombre.ifEmpty { "Jugador O" },
+            isOpponentJoined = opponentJoined,
+            isMyConnected = myJugador.conectado,
+            isOpponentConnected = opponentJoined && opponentJugador.conectado,
+            myWantsRematch = myJugador.quiereRevancha,
+            opponentWantsRematch = opponentJoined && opponentJugador.quiereRevancha,
+            lastSequence = incomingSeq,
+            fadingCellX = fadingX,
+            fadingCellO = fadingO,
+        )
+
+        // 1. First snapshot on entering/rejoining room: hydrate state without firing move audio/shader
+        if (prevSeq == null) {
+            lastProcessedOnlineSequence = incomingSeq
+            roundMoveCount = incomingSeq
+            val initialDomainState = sala.toDomainGameState(localSelectedCellIndex = null)
+            val initialPieces = mintOnlineBoardPieces(initialDomainState.board, roundCounter)
+
+            _uiState.update { current ->
+                current.copy(
+                    gameState = initialDomainState,
+                    pieces = initialPieces,
+                    lastMove = null,
+                    lastLanding = null,
+                    matchConfig = current.matchConfig.copy(variant = mode.toDomainVariant()),
+                    startingPlayer = if (incomingSeq == 0) initialDomainState.currentPlayer else current.startingPlayer,
+                    onlineState = current.onlineState.withRoomMetadata(
+                        clearSubmitting = true,
+                        clearRematchRequesting = true,
+                    ),
+                )
+            }
+            return
+        }
+
+        // 2. Rematch reset detected: sequence returned to 0 or decreased vs last processed sequence
+        val isRematchReset = incomingSeq < prevSeq || (prevSeq > 0 && incomingSeq == 0)
+        if (isRematchReset && incomingSeq == 0) {
+            roundCounter++
+            roundMoveCount = 0
+            onlinePieceMintCounter = 0
+            lastProcessedOnlineSequence = 0
+            val resetDomainState = sala.toDomainGameState(localSelectedCellIndex = null)
+
+            _uiState.update { current ->
+                current.copy(
+                    gameState = resetDomainState,
+                    pieces = emptyList(),
+                    lastMove = null,
+                    lastLanding = null,
+                    matchConfig = current.matchConfig.copy(variant = mode.toDomainVariant()),
+                    startingPlayer = resetDomainState.currentPlayer,
+                    onlineState = current.onlineState.withRoomMetadata(
+                        clearSubmitting = true,
+                        clearRematchRequesting = true,
+                    ),
+                )
+            }
+            return
+        }
+
+        // 3. Same sequence (presence / rematch vote / room status update): zero duplicate effects
+        if (!isRematchReset && incomingSeq == prevSeq) {
+            _uiState.update { current ->
+                val keepLocalSelection = if (
+                    sala.estado == OnlineRoomStatus.JUGANDO &&
+                    sala.partida.turno == handle.seat.playerSymbol
+                ) {
+                    current.gameState.selectedCellIndex
+                } else {
+                    null
+                }
+                val refreshedDomainState = sala.toDomainGameState(localSelectedCellIndex = keepLocalSelection)
+                current.copy(
+                    gameState = refreshedDomainState,
+                    matchConfig = current.matchConfig.copy(variant = mode.toDomainVariant()),
+                    onlineState = current.onlineState.withRoomMetadata(
+                        clearSubmitting = false,
+                        clearRematchRequesting = false,
+                    ),
+                )
+            }
+            return
+        }
+
+        // 4. Sequence incremented (or coalesced rematch + first move where 0 < incomingSeq < prevSeq)
+        val effectivePrevSeq = if (isRematchReset) {
+            roundCounter++
+            roundMoveCount = 0
+            onlinePieceMintCounter = 0
+            0
+        } else {
+            prevSeq
+        }
+
+        lastProcessedOnlineSequence = incomingSeq
+        roundMoveCount = incomingSeq
+
+        var eventsToEmit: List<GameFeedbackEvent> = emptyList()
+        val updatedDomainState = sala.toDomainGameState(localSelectedCellIndex = null)
+
+        _uiState.update { current ->
+            val baselineBoard = if (isRematchReset) {
+                List(GameState.BOARD_SIZE) { null }
+            } else {
+                current.gameState.board
+            }
+            val baselinePieces = if (isRematchReset) {
+                emptyList()
+            } else {
+                current.pieces
+            }
+            val baselineWasGameOver = if (isRematchReset) {
+                false
+            } else {
+                current.gameState.isGameOver
+            }
+
+            val syncResult = syncOnlinePieces(
+                mode = mode,
+                currentPieces = baselinePieces,
+                previousBoard = baselineBoard,
+                updatedBoard = updatedDomainState.board,
+                lastMoveCell = sala.partida.ultimoMovimiento.casilla,
+                roundId = roundCounter,
+                sequenceDelta = incomingSeq - effectivePrevSeq,
+            )
+
+            val landing = syncResult.landingPulse
+            val newWinner = updatedDomainState.winner
+            val isDrawEnded = updatedDomainState.isDraw && newWinner == null
+            val roundNewlyEnded = !baselineWasGameOver && (newWinner != null || isDrawEnded)
+
+            eventsToEmit = buildList {
+                if (landing != null) {
+                    if (landing.isMove) {
+                        add(GameFeedbackEvent.PieceMoved(incomingSeq))
+                    } else {
+                        add(GameFeedbackEvent.PiecePlaced(incomingSeq))
+                    }
+                }
+                if (roundNewlyEnded) {
+                    if (newWinner != null) {
+                        val didLocalPlayerWin = newWinner == handle.seat.toDomainPlayer()
+                        add(
+                            if (didLocalPlayerWin) {
+                                GameFeedbackEvent.RoundWon(newWinner)
+                            } else {
+                                GameFeedbackEvent.RoundLost
+                            },
+                        )
+                    } else if (isDrawEnded) {
+                        add(GameFeedbackEvent.RoundDrawn)
+                    }
+                }
+            }
+
+            val recordedLastMove = if (landing != null && syncResult.movedPieceId != null) {
+                LastMove(
+                    pieceId = syncResult.movedPieceId,
+                    fromIndex = syncResult.fromIndex,
+                    toIndex = landing.cellIndex,
+                    player = landing.player,
+                    isWinningMove = newWinner != null,
+                )
+            } else if (isRematchReset) {
+                null
+            } else {
+                current.lastMove
+            }
+
+            current.copy(
+                gameState = updatedDomainState,
+                pieces = syncResult.pieces,
+                lastMove = recordedLastMove,
+                lastLanding = landing ?: if (isRematchReset) null else current.lastLanding,
+                matchConfig = current.matchConfig.copy(variant = mode.toDomainVariant()),
+                scoreX = if (roundNewlyEnded && newWinner == Player.X) current.scoreX + 1 else current.scoreX,
+                scoreO = if (roundNewlyEnded && newWinner == Player.O) current.scoreO + 1 else current.scoreO,
+                draws = if (roundNewlyEnded && isDrawEnded) current.draws + 1 else current.draws,
+                completedRounds = if (roundNewlyEnded) current.completedRounds + 1 else current.completedRounds,
+                onlineState = current.onlineState.withRoomMetadata(
+                    clearSubmitting = true,
+                    clearRematchRequesting = isRematchReset,
+                ),
+            )
+        }
+
+        eventsToEmit.forEach { _feedbackEvents.tryEmit(it) }
+    }
+
+    private fun handleOnlineCellTap(snapshot: GameUiState, index: Int) {
+        if (isHumanInputBlocked(snapshot)) return
+        if (index !in 0 until GameState.BOARD_SIZE) return
+
+        val online = snapshot.onlineState
+        val seat = online.mySeat ?: return
+        val myPlayer = seat.toDomainPlayer()
+        val roomCode = online.roomCode.ifEmpty { return }
+        val gs = snapshot.gameState
+
+        if (online.onlineMode == OnlineGameMode.SHIFT && gs.phase == GamePhase.MOVEMENT) {
+            val tappedOccupant = gs.board[index]
+            when {
+                tappedOccupant == myPlayer -> {
+                    // Local-only piece selection/deselection/switch without writing to Firebase
+                    val nextSelection = if (gs.selectedCellIndex == index) null else index
+                    _uiState.update { current ->
+                        if (!current.isMyOnlineTurn) {
+                            current
+                        } else {
+                            current.copy(
+                                gameState = current.gameState.copy(selectedCellIndex = nextSelection),
+                            )
+                        }
+                    }
+                    markShiftTipSeenIfNeeded()
+                    _feedbackEvents.tryEmit(GameFeedbackEvent.PieceSelected)
+                }
+
+                tappedOccupant != null -> {
+                    // Tapping opponent piece in MOVEMENT leaves current selection untouched
+                    return
+                }
+
+                else -> {
+                    val selectedFrom = gs.selectedCellIndex ?: return
+                    if (gs.board.getOrNull(selectedFrom) != myPlayer) {
+                        _uiState.update { current ->
+                            current.copy(gameState = current.gameState.copy(selectedCellIndex = null))
+                        }
+                        return
+                    }
+                    markShiftTipSeenIfNeeded()
+                    submitOnlineMove(
+                        roomCode = roomCode,
+                        seat = seat,
+                        toCell = index,
+                        fromCell = selectedFrom,
+                    )
+                }
+            }
+            return
+        }
+
+        // Placement turn (CLASICO, INFINITO, or SHIFT placement phase)
+        if (gs.board[index] != null) return
+        submitOnlineMove(
+            roomCode = roomCode,
+            seat = seat,
+            toCell = index,
+            fromCell = null,
+        )
+    }
+
+    private fun handleOnlineDragMove(
+        snapshot: GameUiState,
+        fromIndex: Int,
+        toIndex: Int,
+    ) {
+        if (isHumanInputBlocked(snapshot)) return
+        if (fromIndex !in 0 until GameState.BOARD_SIZE || toIndex !in 0 until GameState.BOARD_SIZE) return
+
+        val online = snapshot.onlineState
+        val seat = online.mySeat ?: return
+        val myPlayer = seat.toDomainPlayer()
+        val roomCode = online.roomCode.ifEmpty { return }
+        val gs = snapshot.gameState
+
+        if (online.onlineMode != OnlineGameMode.SHIFT || gs.phase != GamePhase.MOVEMENT) return
+        if (gs.board[fromIndex] != myPlayer || gs.board[toIndex] != null) {
+            _feedbackEvents.tryEmit(GameFeedbackEvent.InvalidAction)
+            return
+        }
+
+        markShiftTipSeenIfNeeded()
+        submitOnlineMove(
+            roomCode = roomCode,
+            seat = seat,
+            toCell = toIndex,
+            fromCell = fromIndex,
+        )
+    }
+
+    private fun submitOnlineMove(
+        roomCode: String,
+        seat: OnlineSeat,
+        toCell: Int,
+        fromCell: Int?,
+    ) {
+        _uiState.update { current ->
+            current.copy(
+                gameState = current.gameState.copy(selectedCellIndex = null),
+                onlineState = current.onlineState.copy(
+                    isSubmittingMove = true,
+                    errorMessage = null,
+                ),
+            )
+        }
+
+        scope.launch {
+            onlineRepository.submitMove(
+                roomCode = roomCode,
+                seat = seat,
+                toCell = toCell,
+                fromCell = fromCell,
+            ).onFailure { error ->
+                _uiState.update { current ->
+                    if (!current.onlineState.isOnlineMode || current.onlineState.roomCode != roomCode) {
+                        current
+                    } else {
+                        current.copy(
+                            onlineState = current.onlineState.copy(
+                                isSubmittingMove = false,
+                                errorMessage = error.message,
+                            ),
+                        )
+                    }
+                }
+                _feedbackEvents.tryEmit(GameFeedbackEvent.InvalidAction)
+            }
+        }
+    }
+
+    private fun detachActiveOnlineRoom() {
+        onlineRoomJob?.cancel()
+        onlineRoomJob = null
+        lastProcessedOnlineSequence = null
+        onlinePieceMintCounter = 0
+
+        val previousOnline = _uiState.value.onlineState
+        val activeCode = previousOnline.roomCode
+        val activeSeat = previousOnline.mySeat
+        if (activeCode.isNotEmpty() && activeSeat != null) {
+            scope.launch {
+                onlineRepository.leaveRoom(roomCode = activeCode, seat = activeSeat)
+            }
+        }
+    }
+
+    private fun mintOnlineBoardPieces(
+        board: List<Player?>,
+        roundId: Int,
+    ): List<UiPiece> = board.mapIndexedNotNull { index, player ->
+        when (player) {
+            Player.X, Player.O -> UiPiece(
+                id = "r${roundId}_${player.name}_${++onlinePieceMintCounter}",
+                player = player,
+                cellIndex = index,
+            )
+
+            null -> null
+        }
+    }
+
+    private fun syncOnlinePieces(
+        mode: OnlineGameMode,
+        currentPieces: List<UiPiece>,
+        previousBoard: List<Player?>,
+        updatedBoard: List<Player?>,
+        lastMoveCell: Int,
+        roundId: Int,
+        sequenceDelta: Int,
+    ): PieceSyncResult {
+        if (mode == OnlineGameMode.INFINITO) {
+            val surviving = currentPieces.filter { piece ->
+                val stillSameOccupant = updatedBoard.getOrNull(piece.cellIndex) == piece.player
+                val reoccupiedInCoalescedBurst = sequenceDelta > 1 && piece.cellIndex == lastMoveCell
+                stillSameOccupant && !reoccupiedInCoalescedBurst
+            }
+            val occupiedBySurviving = surviving.map { it.cellIndex }.toSet()
+            val newlyMinted = updatedBoard.mapIndexedNotNull { index, occupant ->
+                if (occupant != null && index !in occupiedBySurviving) {
+                    UiPiece(
+                        id = "r${roundId}_${occupant.name}_${++onlinePieceMintCounter}",
+                        player = occupant,
+                        cellIndex = index,
+                    )
+                } else {
+                    null
+                }
+            }
+            val merged = surviving + newlyMinted
+            val landedPiece = if (lastMoveCell in 0 until GameState.BOARD_SIZE) {
+                merged.firstOrNull { it.cellIndex == lastMoveCell }
+            } else {
+                newlyMinted.lastOrNull()
+            }
+
+            return PieceSyncResult(
+                pieces = merged,
+                landingPulse = landedPiece?.let { piece ->
+                    LandingPulse(
+                        cellIndex = piece.cellIndex,
+                        player = piece.player,
+                        isMove = false,
+                        isDragDrop = false,
+                        sequence = ++landingCounter,
+                    )
+                },
+                movedPieceId = landedPiece?.id,
+                fromIndex = null,
+            )
+        }
+
+        if (sequenceDelta == 1) {
+            val removedIndices = mutableListOf<Int>()
+            val addedIndices = mutableListOf<Int>()
+            for (i in updatedBoard.indices) {
+                val prev = previousBoard.getOrNull(i)
+                val next = updatedBoard[i]
+                if (prev != next) {
+                    if (prev != null && next == null) removedIndices.add(i)
+                    if (prev == null && next != null) addedIndices.add(i)
+                }
+            }
+
+            if (mode == OnlineGameMode.SHIFT && removedIndices.size == 1 && addedIndices.size == 1) {
+                val fromIndex = removedIndices.first()
+                val toIndex = addedIndices.first()
+                val movedPlayer = updatedBoard[toIndex]
+                if (movedPlayer != null) {
+                    var movedPieceId: String? = null
+                    val updatedPieces = currentPieces.map { piece ->
+                        if (movedPieceId == null && piece.cellIndex == fromIndex && piece.player == movedPlayer) {
+                            movedPieceId = piece.id
+                            piece.copy(cellIndex = toIndex)
+                        } else {
+                            piece
+                        }
+                    }
+                    if (movedPieceId != null) {
+                        return PieceSyncResult(
+                            pieces = updatedPieces,
+                            landingPulse = LandingPulse(
+                                cellIndex = toIndex,
+                                player = movedPlayer,
+                                isMove = true,
+                                isDragDrop = false,
+                                sequence = ++landingCounter,
+                            ),
+                            movedPieceId = movedPieceId,
+                            fromIndex = fromIndex,
+                        )
+                    }
+                }
+            }
+
+            if (removedIndices.isEmpty() && addedIndices.size == 1) {
+                val toIndex = addedIndices.first()
+                val addedPlayer = updatedBoard[toIndex]
+                if (addedPlayer != null) {
+                    val newPiece = UiPiece(
+                        id = "r${roundId}_${addedPlayer.name}_${++onlinePieceMintCounter}",
+                        player = addedPlayer,
+                        cellIndex = toIndex,
+                    )
+                    return PieceSyncResult(
+                        pieces = currentPieces + newPiece,
+                        landingPulse = LandingPulse(
+                            cellIndex = toIndex,
+                            player = addedPlayer,
+                            isMove = false,
+                            isDragDrop = false,
+                            sequence = ++landingCounter,
+                        ),
+                        movedPieceId = newPiece.id,
+                        fromIndex = null,
+                    )
+                }
+            }
+        }
+
+        val rebuiltPieces = mintOnlineBoardPieces(updatedBoard, roundId)
+        val landedPiece = if (lastMoveCell in 0 until GameState.BOARD_SIZE) {
+            rebuiltPieces.firstOrNull { it.cellIndex == lastMoveCell }
+        } else {
+            null
+        }
+        val isShiftMove = mode == OnlineGameMode.SHIFT &&
+            updatedBoard.count { it == Player.X } >= GameState.MAX_PIECES_PER_PLAYER &&
+            updatedBoard.count { it == Player.O } >= GameState.MAX_PIECES_PER_PLAYER
+        return PieceSyncResult(
+            pieces = rebuiltPieces,
+            landingPulse = landedPiece?.let { piece ->
+                LandingPulse(
+                    cellIndex = piece.cellIndex,
+                    player = piece.player,
+                    isMove = isShiftMove,
+                    isDragDrop = false,
+                    sequence = ++landingCounter,
+                )
+            },
+            movedPieceId = landedPiece?.id,
+            fromIndex = null,
+        )
+    }
+
+    // endregion
+
     companion object {
         private const val CPU_MIN_THINK_MS = 420L
         private const val CPU_MAX_THINK_MS = 550L
         private const val CPU_MOVE_LIFT_PAUSE_MS = 280L
+        private const val BLITZ_TURN_DURATION_MS = GameUiState.DEFAULT_BLITZ_TOTAL_MS
+        private const val BLITZ_TICK_MS = 50L
     }
 }

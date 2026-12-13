@@ -66,11 +66,13 @@ import androidx.compose.ui.unit.sp
 import com.sv.shiftxo.R
 import com.sv.shiftxo.data.local.PlayerStats
 import com.sv.shiftxo.domain.model.CpuDifficulty
+import com.sv.shiftxo.domain.model.GameVariant
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.presentation.state.GameMode
 import com.sv.shiftxo.presentation.state.MatchConfig
 import com.sv.shiftxo.presentation.state.MatchSeries
 import com.sv.shiftxo.presentation.state.labelRes
+import com.sv.shiftxo.presentation.state.subtitleRes
 import com.sv.shiftxo.presentation.ui.components.PieceView
 import com.sv.shiftxo.presentation.ui.components.ShiftActionButton
 import com.sv.shiftxo.presentation.ui.components.ShiftPlayIcon
@@ -101,11 +103,14 @@ fun HomeScreen(
     todayPuzzleNumber: Int = 1,
     reduceAnimations: Boolean = false,
     onDailyChallengeClick: () -> Unit = {},
+    onOnlineClick: () -> Unit = {},
     onResetStats: () -> Unit = {},
 ) {
     var selectedMode by remember(initialConfig) { mutableStateOf(initialConfig.mode) }
     var selectedDifficulty by remember(initialConfig) { mutableStateOf(initialConfig.cpuDifficulty) }
     var selectedSeries by remember(initialConfig) { mutableStateOf(initialConfig.series) }
+    var selectedVariant by remember(initialConfig) { mutableStateOf(initialConfig.variant) }
+    var isBlitzEnabled by remember(initialConfig) { mutableStateOf(initialConfig.isBlitzEnabled) }
     var showHowToPlayDialog by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
 
@@ -170,6 +175,12 @@ fun HomeScreen(
                         onClick = onDailyChallengeClick,
                     )
 
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OnlineRoomsCard(
+                        onClick = onOnlineClick,
+                    )
+
                     Spacer(modifier = Modifier.height(14.dp))
 
                     // Primary Mode Selector
@@ -204,6 +215,32 @@ fun HomeScreen(
                         )
                     }
 
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Rules (Shift vs Classic) + Compact Blitz 5s Toggle
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            SelectorLabel(text = stringResource(R.string.home_label_rules))
+                            BlitzToggleCapsule(
+                                isEnabled = isBlitzEnabled,
+                                onToggle = { isBlitzEnabled = !isBlitzEnabled },
+                            )
+                        }
+                        VariantSelectorRow(
+                            selectedVariant = selectedVariant,
+                            accent = activeAccent,
+                            container = if (selectedMode == GameMode.VS_CPU) PlayerXContainer else PlayerOContainer,
+                            onSelect = { selectedVariant = it },
+                        )
+                    }
+
                     // CPU Difficulty Selector (animated reveal when VS_CPU is active)
                     AnimatedVisibility(
                         visible = selectedMode == GameMode.VS_CPU,
@@ -213,7 +250,7 @@ fun HomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 18.dp),
+                                .padding(top = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SelectorLabel(text = stringResource(R.string.home_label_difficulty))
@@ -228,7 +265,7 @@ fun HomeScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     // Match Series Format Selector
                     Column(
@@ -246,7 +283,7 @@ fun HomeScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                 }
 
                 // Centered floating glass capsule CTA in natural thumb zone
@@ -266,6 +303,8 @@ fun HomeScreen(
                                     mode = selectedMode,
                                     cpuDifficulty = selectedDifficulty,
                                     series = selectedSeries,
+                                    variant = selectedVariant,
+                                    isBlitzEnabled = isBlitzEnabled,
                                 ),
                             )
                         },
@@ -422,6 +461,8 @@ private fun HomeHowToPlayDialog(onDismiss: () -> Unit) {
     val step2Suffix = stringResource(R.string.howto_step2_body_suffix)
     val step3Bold = stringResource(R.string.howto_step3_bold)
     val step3Body = stringResource(R.string.howto_step3_body)
+    val step4Bold = stringResource(R.string.howto_step4_bold)
+    val step4Body = stringResource(R.string.howto_step4_body)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -500,6 +541,22 @@ private fun HomeHowToPlayDialog(onDismiss: () -> Unit) {
                             append(step3Bold)
                         }
                         append(step3Body)
+                    },
+                )
+
+                HowToPlayBullet(
+                    badge = {
+                        DailySparkIcon(
+                            tint = PlayerOColor,
+                            completed = false,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    },
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
+                            append(step4Bold)
+                        }
+                        append(step4Body)
                     },
                 )
             }
@@ -672,6 +729,148 @@ private fun HomeBrandHero(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun OnlineRoomsCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(20.dp)
+    val accent = PlayerOColor
+    val container = PlayerOContainer
+    val cardContentDesc = stringResource(R.string.a11y_online_card_open)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        container.copy(alpha = 0.58f),
+                        SurfaceElevatedBottom.copy(alpha = 0.88f),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.15.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.72f),
+                        SubtleOutline.copy(alpha = 0.85f),
+                    ),
+                ),
+                shape = cardShape,
+            )
+            .semantics { contentDescription = cardContentDesc }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(container.copy(alpha = 0.92f))
+                .border(1.dp, accent.copy(alpha = 0.68f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            OnlineNodesIcon(
+                tint = accent,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.home_online_card_title),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                text = stringResource(R.string.home_online_card_subtitle),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = TextHudBright,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(container.copy(alpha = 0.95f))
+                .border(1.dp, accent.copy(alpha = 0.78f), CircleShape)
+                .padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            ShiftPlayIcon(
+                tint = accent,
+                modifier = Modifier.size(11.dp),
+            )
+            Text(
+                text = stringResource(R.string.home_online_card_badge),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OnlineNodesIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val strokePx = 1.8.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val r = w * 0.38f
+        val center = Offset(w * 0.50f, h * 0.50f)
+
+        drawCircle(
+            color = tint,
+            radius = r,
+            center = center,
+            style = Stroke(width = strokePx),
+        )
+        drawLine(
+            color = tint.copy(alpha = 0.85f),
+            start = Offset(center.x - r, center.y),
+            end = Offset(center.x + r, center.y),
+            strokeWidth = strokePx * 0.85f,
+            cap = StrokeCap.Round,
+        )
+        drawArc(
+            color = tint.copy(alpha = 0.85f),
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = Offset(center.x - r * 0.48f, center.y - r),
+            size = Size(r * 0.96f, r * 2f),
+            style = Stroke(width = strokePx * 0.85f),
+        )
     }
 }
 
@@ -937,6 +1136,141 @@ private fun ModeCard(
 }
 
 @Composable
+private fun VariantSelectorRow(
+    selectedVariant: GameVariant,
+    accent: Color,
+    container: Color,
+    onSelect: (GameVariant) -> Unit,
+) {
+    val outerShape = RoundedCornerShape(16.dp)
+    val itemShape = RoundedCornerShape(12.dp)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(outerShape)
+            .background(CellWellTop.copy(alpha = 0.85f))
+            .border(1.dp, SubtleOutline.copy(alpha = 0.85f), outerShape)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        GameVariant.entries.forEach { variant ->
+            val isSelected = variant == selectedVariant
+            val title = stringResource(variant.labelRes())
+            val subtitle = stringResource(variant.subtitleRes())
+            val bg by animateColorAsState(
+                targetValue = if (isSelected) container.copy(alpha = 0.90f) else Color.Transparent,
+                animationSpec = tween(200),
+                label = "variantBg_${variant.name}",
+            )
+            val border by animateColorAsState(
+                targetValue = if (isSelected) accent.copy(alpha = 0.72f) else Color.Transparent,
+                animationSpec = tween(200),
+                label = "variantBorder_${variant.name}",
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .clip(itemShape)
+                    .background(bg)
+                    .border(1.dp, border, itemShape)
+                    .clickable(role = Role.RadioButton) { onSelect(variant) }
+                    .padding(horizontal = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                    ),
+                    color = if (isSelected) Color.White else TextPrimary.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.5.sp,
+                    ),
+                    color = if (isSelected) accent.copy(alpha = 0.96f) else TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlitzToggleCapsule(
+    isEnabled: Boolean,
+    onToggle: () -> Unit,
+) {
+    val blitzAccent = Color(0xFFFF7A45)
+    val blitzContainer = Color(0xFF3A1E15)
+    val pillShape = CircleShape
+    val contentDesc = stringResource(R.string.a11y_blitz_toggle)
+
+    val bgColor by animateColorAsState(
+        targetValue = if (isEnabled) blitzContainer.copy(alpha = 0.92f) else CellWellTop.copy(alpha = 0.82f),
+        animationSpec = tween(200),
+        label = "blitzToggleBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isEnabled) blitzAccent.copy(alpha = 0.85f) else SubtleOutline.copy(alpha = 0.85f),
+        animationSpec = tween(200),
+        label = "blitzToggleBorder",
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (isEnabled) blitzAccent else TextSecondary,
+        animationSpec = tween(200),
+        label = "blitzToggleIcon",
+    )
+
+    Row(
+        modifier = Modifier
+            .clip(pillShape)
+            .background(bgColor)
+            .border(1.dp, borderColor, pillShape)
+            .semantics { contentDescription = contentDesc }
+            .clickable(role = Role.Switch, onClick = onToggle)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        DailySparkIcon(
+            tint = iconColor,
+            completed = false,
+            modifier = Modifier.size(12.dp),
+        )
+        Text(
+            text = stringResource(R.string.home_blitz_title),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = if (isEnabled) Color.White else TextHudBright,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Text(
+            text = stringResource(R.string.home_blitz_subtitle),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = if (isEnabled) blitzAccent else TextSecondary,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
 private fun SelectorLabel(text: String) {
     Text(
         text = text,
@@ -1130,7 +1464,7 @@ private fun HomeScreenVsCpuPreview() {
 }
 
 @Preview(
-    name = "2. Home — 2 Jugadores (Reto Diario completado)",
+    name = "2. Home — Clásico + Blitz + 2 Jugadores",
     showBackground = true,
     backgroundColor = 0xFF0C0E13,
 )
@@ -1141,6 +1475,8 @@ private fun HomeScreenLocalPvpPreview() {
             initialConfig = MatchConfig(
                 mode = GameMode.LOCAL_TWO_PLAYERS,
                 series = MatchSeries.FREE,
+                variant = GameVariant.CLASSIC,
+                isBlitzEnabled = true,
             ),
             playerStats = PlayerStats(
                 lastCompletedDailyDate = "2026-04-12",

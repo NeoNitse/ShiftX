@@ -33,6 +33,14 @@
     <string name="home_mode_local_subtitle">Same device</string>
     <string name="home_label_difficulty">Difficulty</string>
     <string name="home_label_format">Format</string>
+    <string name="home_label_rules">Rules</string>
+    <string name="variant_shift_title">Shift</string>
+    <string name="variant_shift_subtitle">3 pieces · slide</string>
+    <string name="variant_classic_title">Classic</string>
+    <string name="variant_classic_subtitle">3×3 traditional</string>
+    <string name="home_blitz_title">Blitz</string>
+    <string name="home_blitz_subtitle">5s / turn</string>
+    <string name="a11y_blitz_toggle">Blitz mode, 5 seconds per turn</string>
     <string name="home_how_to_play_button">How to play</string>
     <string name="a11y_open_stats">Statistics</string>
 
@@ -72,13 +80,19 @@
     <!-- Game & HUD -->
     <string name="game_mode_tag_vs_cpu">CPU · %1$s · %2$s</string>
     <string name="game_mode_tag_local">2 Players · %1$s</string>
+    <string name="game_hud_classic_badge">Classic</string>
+    <string name="game_hud_blitz_badge">5s</string>
     <string name="game_status_cpu_wins_round">CPU wins the round!</string>
     <string name="game_status_player_wins_round">%1$s wins the round!</string>
+    <string name="game_status_timeout">Time\'s up!</string>
     <string name="game_status_draw_threefold">Draw · Threefold repetition</string>
     <string name="game_status_draw_move_limit_explicit">Draw · 30-move limit</string>
+    <string name="game_status_draw_board_full">Draw · Board full</string>
     <string name="game_status_repetition_warning">2nd repetition · 1 more draws</string>
     <string name="game_shift_live_tip">Tap or drag any of your pieces to any empty space</string>
     <string name="game_status_cpu_turn">CPU\'s turn…</string>
+    <string name="game_status_your_turn_x">Your turn (X)</string>
+    <string name="game_status_player_turn">%1$s\'s turn</string>
     <string name="game_status_place_3">Place 3 pieces</string>
     <string name="game_status_place_2">Place 2 more</string>
     <string name="game_status_place_1">Place 1 more</string>
@@ -97,6 +111,7 @@
     <string name="series_title_player_won">%1$s wins the series!</string>
     <string name="series_subtitle_vs_cpu">%1$s · CPU %2$s</string>
     <string name="series_subtitle_local">%1$s · 2 Players</string>
+    <string name="series_subtitle_timeout_suffix"> · Time\'s up</string>
     <string name="series_suggest_harder">Step up to %1$s</string>
     <string name="series_suggest_easier">Drop to %1$s</string>
     <string name="series_stat_rounds_one">1 round</string>
@@ -137,6 +152,8 @@
     <string name="howto_step2_body_suffix">.</string>
     <string name="howto_step3_bold">3. Win with 3 in a row: </string>
     <string name="howto_step3_body">horizontal, vertical or diagonal before your opponent.</string>
+    <string name="howto_step4_bold">Classic &amp; Blitz: </string>
+    <string name="howto_step4_body">switch to traditional 3×3 or turn on Blitz (5s per turn) for fast matches.</string>
     <string name="howto_card_title">How to play</string>
     <string name="howto_card_phase1">Phase 1 · Place: take turns placing your 3 pieces on the board.</string>
     <string name="howto_card_phase2">Phase 2 · Shift: tap or drag any of your pieces to any empty square to make 3 in a row.</string>
@@ -171,6 +188,8 @@
     <string name="a11y_score_points_of_target">%1$d of %2$d points</string>
     <string name="a11y_pieces_left_to_place">%1$d pieces left to place</string>
     <string name="a11y_movement_phase">movement phase</string>
+    <string name="a11y_classic_phase">classic mode</string>
+    <string name="a11y_blitz_timer_seconds">%1$s seconds remaining</string>
     <string name="a11y_active_turn">active</string>
     <string name="a11y_board_cell_prefix">Square %1$d, </string>
     <string name="a11y_board_cell_piece">piece %1$s</string>
@@ -178,4 +197,56 @@
     <string name="a11y_board_cell_empty">empty</string>
     <string name="a11y_board_cell_selected">, selected</string>
     <string name="a11y_board_cell_winning">, winning line</string>
+    <string name="a11y_board_cell_fading">, about to vanish</string>
+
+    <!-- Online Multiplayer -->
+    <string name="home_online_card_title">Online Rooms</string>
+    <string name="home_online_card_subtitle">Private code · Play with a friend</string>
+    <string name="home_online_card_badge">Lobby</string>
+    <string name="a11y_online_card_open">Open online rooms lobby</string>
+
+    <string name="online_lobby_title">Online Rooms</string>
+    <string name="online_lobby_subtitle">Private 1v1 match by 4-character code</string>
+    <string name="online_create_section_title">Create a room</string>
+    <string name="online_mode_selector_label">Rules</string>
+    <string name="online_mode_infinito_title">Infinite</string>
+    <string name="online_mode_infinito_subtitle">4th clears 1st</string>
+    <string name="online_mode_shift_title">Shift</string>
+    <string name="online_mode_shift_subtitle">3 pieces · slide</string>
+    <string name="online_mode_clasico_title">Classic</string>
+    <string name="online_mode_clasico_subtitle">3×3 traditional</string>
+    <string name="online_action_create_room">Create room</string>
+    <string name="online_action_creating">Creating…</string>
+
+    <string name="online_join_section_title">Join with code</string>
+    <string name="online_join_placeholder">XK9P</string>
+    <string name="online_join_helper">4 letters or digits (excludes 0, O, 1, I, L)</string>
+    <string name="online_action_join_room">Join room</string>
+    <string name="online_action_joining">Joining…</string>
+
+    <string name="online_waiting_badge">Waiting for opponent…</string>
+    <string name="online_waiting_code_label">ROOM CODE</string>
+    <string name="online_waiting_share_hint">Share this code so your friend can join as O</string>
+    <string name="online_waiting_you_are_x">You play as X · %1$s</string>
+    <string name="online_action_copy_code">Copy code</string>
+    <string name="online_action_code_copied">Copied!</string>
+    <string name="online_action_cancel_room">Cancel room</string>
+
+    <string name="game_mode_tag_online">Room %1$s</string>
+    <string name="online_you_badge">YOU · %1$s</string>
+    <string name="game_hud_infinite_badge">Infinite</string>
+    <string name="game_hud_shift_badge">Shift</string>
+    <string name="online_rival_disconnected_banner">Opponent disconnected · Waiting to reconnect…</string>
+    <string name="online_turn_yours_place">Your turn (%1$s) · Place piece</string>
+    <string name="online_turn_yours_slide">Your turn (%1$s) · Slide piece</string>
+    <string name="online_turn_yours_pick_empty">Your turn (%1$s) · Pick open square</string>
+    <string name="online_turn_opponent">Opponent\'s turn (%1$s)…</string>
+    <string name="online_status_you_won">You won the round!</string>
+    <string name="online_status_opponent_won">Opponent (%1$s) wins the round</string>
+    <string name="online_rematch_request">Request rematch</string>
+    <string name="online_rematch_waiting">Waiting for opponent…</string>
+    <string name="online_rematch_rival_requested_pill">Opponent requested a rematch!</string>
+    <string name="online_rematch_accept">Accept rematch</string>
+    <string name="settings_online_leave_title">Leave online room</string>
+    <string name="settings_online_leave_subtitle">Disconnect cleanly and return to home</string>
 </resources>

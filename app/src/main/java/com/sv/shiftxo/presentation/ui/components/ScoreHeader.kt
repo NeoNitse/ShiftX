@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import com.sv.shiftxo.R
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
+import com.sv.shiftxo.domain.model.GameVariant
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.presentation.state.GameMode
 import com.sv.shiftxo.presentation.state.MatchConfig
@@ -142,6 +143,7 @@ fun ScoreHeader(
                 score = scoreX,
                 targetWins = targetWins,
                 phase = phase,
+                variant = matchConfig.variant,
                 remainingPieces = remainingPiecesX,
                 isHighlighted = isXHighlighted,
                 isNeutralDraw = isDraw,
@@ -160,6 +162,7 @@ fun ScoreHeader(
                 score = scoreO,
                 targetWins = targetWins,
                 phase = phase,
+                variant = matchConfig.variant,
                 remainingPieces = remainingPiecesO,
                 isHighlighted = isOHighlighted,
                 isNeutralDraw = isDraw,
@@ -247,6 +250,7 @@ private fun ScoreHalf(
     score: Int,
     targetWins: Int?,
     phase: GamePhase,
+    variant: GameVariant,
     remainingPieces: Int,
     isHighlighted: Boolean,
     isNeutralDraw: Boolean,
@@ -303,10 +307,10 @@ private fun ScoreHalf(
     } else {
         stringResource(R.string.a11y_score_points, score)
     }
-    val phaseText = if (phase == GamePhase.PLACEMENT) {
-        stringResource(R.string.a11y_pieces_left_to_place, remainingPieces)
-    } else {
-        stringResource(R.string.a11y_movement_phase)
+    val phaseText = when {
+        variant == GameVariant.CLASSIC -> stringResource(R.string.a11y_classic_phase)
+        phase == GamePhase.PLACEMENT -> stringResource(R.string.a11y_pieces_left_to_place, remainingPieces)
+        else -> stringResource(R.string.a11y_movement_phase)
     }
     val activeSuffix = if (isHighlighted) ", ${stringResource(R.string.a11y_active_turn)}" else ""
     val accessibilityLabel = "$sideName, $scoreText, $phaseText$activeSuffix"
@@ -372,22 +376,30 @@ private fun ScoreHalf(
                     )
                 }
 
-                PhaseReserveIndicator(
-                    phase = phase,
-                    remainingPieces = remainingPieces,
-                    accent = accent,
-                    isActive = isHighlighted,
-                    playerName = player.name,
-                )
+                if (variant == GameVariant.SHIFT) {
+                    PhaseReserveIndicator(
+                        phase = phase,
+                        remainingPieces = remainingPieces,
+                        accent = accent,
+                        isActive = isHighlighted,
+                        playerName = player.name,
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
             } else {
                 // Right half (O) mirrored: phase indicator toward center, [Gems + Score O] + [Icon O / CPU] on right
-                PhaseReserveIndicator(
-                    phase = phase,
-                    remainingPieces = remainingPieces,
-                    accent = accent,
-                    isActive = isHighlighted,
-                    playerName = player.name,
-                )
+                if (variant == GameVariant.SHIFT) {
+                    PhaseReserveIndicator(
+                        phase = phase,
+                        remainingPieces = remainingPieces,
+                        accent = accent,
+                        isActive = isHighlighted,
+                        playerName = player.name,
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ScoreDigitWithGems(

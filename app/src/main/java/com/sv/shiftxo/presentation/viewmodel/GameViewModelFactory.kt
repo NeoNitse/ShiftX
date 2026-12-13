@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.sv.shiftxo.data.local.ShiftDataStoreRepository
+import com.sv.shiftxo.data.remote.FirebaseRoomRepository
 
 class GameViewModelFactory(
     private val context: Context,
@@ -12,8 +13,13 @@ class GameViewModelFactory(
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(GameViewModel::class.java)) {
-            val repository = ShiftDataStoreRepository(context.applicationContext)
-            return GameViewModel(repository = repository) as T
+            val appContext = context.applicationContext
+            val repository = ShiftDataStoreRepository(appContext)
+            val onlineRepository = FirebaseRoomRepository(appContext)
+            return GameViewModel(
+                repository = repository,
+                onlineRepository = onlineRepository,
+            ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

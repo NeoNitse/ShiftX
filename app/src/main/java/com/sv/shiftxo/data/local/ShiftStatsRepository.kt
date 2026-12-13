@@ -9,7 +9,13 @@ interface ShiftStatsRepository {
     val preferencesFlow: Flow<UserPreferences>
     val statsFlow: Flow<PlayerStats>
 
-    suspend fun saveMatchConfig(mode: String, difficulty: String, series: String)
+    suspend fun saveMatchConfig(
+        mode: String,
+        difficulty: String,
+        series: String,
+        variant: String = UserPreferences.DEFAULT_VARIANT,
+        isBlitzEnabled: Boolean = false,
+    )
     suspend fun saveSoundEnabled(enabled: Boolean)
     suspend fun saveHapticsEnabled(enabled: Boolean)
     suspend fun saveReduceAnimations(enabled: Boolean)
@@ -33,12 +39,20 @@ class InMemoryShiftStatsRepository(
     private val _stats = MutableStateFlow(initialStats)
     override val statsFlow: Flow<PlayerStats> = _stats.asStateFlow()
 
-    override suspend fun saveMatchConfig(mode: String, difficulty: String, series: String) {
+    override suspend fun saveMatchConfig(
+        mode: String,
+        difficulty: String,
+        series: String,
+        variant: String,
+        isBlitzEnabled: Boolean,
+    ) {
         _preferences.update {
             it.copy(
                 lastMode = mode,
                 lastDifficulty = difficulty,
                 lastSeries = series,
+                lastVariant = variant,
+                isBlitzEnabled = isBlitzEnabled,
             )
         }
     }

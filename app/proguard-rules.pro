@@ -22,3 +22,10 @@
 -keep class com.sv.shiftxo.data.local.PlayerStats { *; }
 -keep class com.sv.shiftxo.data.local.UserPreferences { *; }
 -keep class com.sv.shiftxo.domain.model.** { *; }
+
+# Preserve Firebase Realtime Database models and enum names for reflection-based CustomClassMapper
+-keep class com.sv.shiftxo.data.remote.** { *; }
+-keepclassmembers enum com.sv.shiftxo.data.remote.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}

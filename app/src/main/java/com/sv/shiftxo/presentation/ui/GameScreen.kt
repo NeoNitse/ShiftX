@@ -6,6 +6,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -55,14 +62,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -71,6 +81,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -83,13 +94,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sv.shiftxo.R
 import com.sv.shiftxo.data.local.PlayerStats
+import com.sv.shiftxo.data.remote.OnlineRoomStatus
 import com.sv.shiftxo.domain.model.CpuDifficulty
 import com.sv.shiftxo.domain.model.DailyPuzzle
 import com.sv.shiftxo.domain.model.DrawReason
 import com.sv.shiftxo.domain.model.GamePhase
 import com.sv.shiftxo.domain.model.GameState
+import com.sv.shiftxo.domain.model.GameVariant
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.presentation.feedback.ShiftHapticEngine
 import com.sv.shiftxo.presentation.feedback.ShiftSoundEngine
@@ -101,6 +117,7 @@ import com.sv.shiftxo.presentation.state.LandingPulse
 import com.sv.shiftxo.presentation.state.LastMove
 import com.sv.shiftxo.presentation.state.MatchConfig
 import com.sv.shiftxo.presentation.state.MatchSeries
+import com.sv.shiftxo.presentation.state.OnlineUiState
 import com.sv.shiftxo.presentation.state.hudLabelRes
 import com.sv.shiftxo.presentation.state.labelRes
 import com.sv.shiftxo.presentation.state.nextEasier
@@ -135,11 +152,19 @@ import com.sv.shiftxo.presentation.ui.theme.accentColor
 import com.sv.shiftxo.presentation.ui.theme.containerColor
 import com.sv.shiftxo.presentation.viewmodel.GameViewModel
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 private val FloatingStatusHeight = 52.dp
+private val BlitzBarHeight = 24.dp
 private val StatusToBoardSpacing = 8.dp
 private val ErgonomicBoardTopBias = 14.dp
 private val BottomZoneHeight = 64.dp
+private val OnlineBottomZoneHeight = 84.dp
+private val DisconnectedWarnColor = Color(0xFFFFA94D)
+private val DisconnectedWarnContainer = Color(0xFF352212)
+private val BlitzUrgentColor = Color(0xFFFF4D5A)
+private val BlitzBadgeAccent = Color(0xFFFF7A45)
+private val BlitzBadgeContainer = Color(0xFF3A1E15)
 private const val SERIES_OVERLAY_INITIAL_DELAY_MS = 1200L
 private const val DAILY_OVERLAY_INITIAL_DELAY_MS = 1100L
 private const val REDUCED_OVERLAY_DELAY_MS = 400L
@@ -214,6 +239,10 @@ fun GameScreen(
                     soundEngine?.playDraw()
                     hapticEngine?.onDraw()
                 }
+
+                GameFeedbackEvent.BlitzWarningTick -> {
+                    hapticEngine?.onPickUp()
+                }
             }
         }
     }
@@ -225,6 +254,7 @@ fun GameScreen(
         onDragPickup = viewModel::onDragPickup,
         onDragInvalidDrop = viewModel::onDragInvalidDrop,
         onPlayAgain = viewModel::onPlayAgain,
+        onRequestOnlineRematch = viewModel::requestOnlineRematch,
         onRetryDaily = viewModel::retryDailyChallenge,
         onRematchSeries = viewModel::onRematchSeries,
         onChangeDifficultyAndRematch = viewModel::startSeriesWithDifficulty,
@@ -233,6 +263,8 @@ fun GameScreen(
         onToggleHaptics = viewModel::onToggleHaptics,
         onToggleReduceAnimations = viewModel::onToggleReduceAnimations,
         onDismissShiftTip = viewModel::onDismissShiftTip,
+        onSetTimerPaused = viewModel::onSetTimerPaused,
+        onSetReplayActive = viewModel::onSetReplayActive,
         onNavigateHome = onNavigateHome,
         onReplayPickupFeedback = {
             soundEngine?.playPickUp()
@@ -267,6 +299,7 @@ fun GameScreenContent(
     onDragPickup: () -> Unit = {},
     onDragInvalidDrop: () -> Unit = {},
     onPlayAgain: () -> Unit,
+    onRequestOnlineRematch: () -> Unit = {},
     onRetryDaily: () -> Unit = {},
     onRematchSeries: () -> Unit = {},
     onChangeDifficultyAndRematch: (CpuDifficulty) -> Unit = {},
@@ -275,6 +308,8 @@ fun GameScreenContent(
     onToggleHaptics: () -> Unit = {},
     onToggleReduceAnimations: () -> Unit = {},
     onDismissShiftTip: () -> Unit = {},
+    onSetTimerPaused: (Boolean) -> Unit = {},
+    onSetReplayActive: (Boolean) -> Unit = {},
     onNavigateHome: () -> Unit = {},
     onReplayPickupFeedback: () -> Unit = {},
     onReplayLandFeedback: (isMove: Boolean) -> Unit = {},
@@ -285,6 +320,8 @@ fun GameScreenContent(
     val context = LocalContext.current
     val gameState = uiState.gameState
     val isDailyMode = uiState.isDailyChallengeMode
+    val onlineState = uiState.onlineState
+    val isOnlineMode = onlineState.isOnlineMode
     val dailyPuzzleNumber = uiState.dailyPuzzle?.puzzleNumber ?: uiState.todayPuzzleNumber
     val activeAccent = when {
         isDailyMode && uiState.dailyStatus == DailyChallengeStatus.FAILED -> PlayerOColor
@@ -312,10 +349,49 @@ fun GameScreenContent(
 
     val showShiftLiveTip = !uiState.hasSeenShiftTip &&
         !isDailyMode &&
+        gameState.variant == GameVariant.SHIFT &&
         gameState.phase == GamePhase.MOVEMENT &&
         !gameState.isGameOver &&
         !uiState.isCpuThinking &&
-        (uiState.matchConfig.mode == GameMode.LOCAL_TWO_PLAYERS || gameState.currentPlayer == Player.X)
+        if (isOnlineMode) {
+            uiState.isMyOnlineTurn
+        } else {
+            (uiState.matchConfig.mode == GameMode.LOCAL_TWO_PLAYERS || gameState.currentPlayer == Player.X)
+        }
+
+    val showBlitzBar = uiState.matchConfig.isBlitzEnabled && !isDailyMode && !isOnlineMode
+    val canReplayWinningShiftMove = gameState.winner != null &&
+        gameState.timedOutPlayer == null &&
+        gameState.variant == GameVariant.SHIFT &&
+        uiState.lastMove != null
+
+    val latestModalOpen = rememberUpdatedState(showSettingsSheet || showResetScoresDialog)
+    val latestOnSetTimerPaused = rememberUpdatedState(onSetTimerPaused)
+
+    LaunchedEffect(showSettingsSheet, showResetScoresDialog) {
+        onSetTimerPaused(showSettingsSheet || showResetScoresDialog)
+    }
+
+    LaunchedEffect(isReplayingWinMove) {
+        onSetReplayActive(isReplayingWinMove)
+    }
+
+    if (!isPreview) {
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE -> latestOnSetTimerPaused.value(true)
+                    Lifecycle.Event.ON_RESUME -> latestOnSetTimerPaused.value(latestModalOpen.value)
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
+        }
+    }
 
     val isWaitingForSeriesOverlay = !isDailyMode &&
         uiState.seriesWinner != null &&
@@ -433,6 +509,7 @@ fun GameScreenContent(
                         matchConfig = uiState.matchConfig,
                         isDailyChallengeMode = isDailyMode,
                         dailyPuzzleNumber = dailyPuzzleNumber,
+                        onlineState = onlineState,
                         isSoundEnabled = uiState.isSoundEnabled,
                         onNavigateHome = onNavigateHome,
                         onToggleSound = onToggleSound,
@@ -462,6 +539,14 @@ fun GameScreenContent(
                             isCpuThinking = uiState.isCpuThinking,
                         )
                     }
+
+                    AnimatedVisibility(
+                        visible = isOnlineMode && onlineState.isOpponentDisconnected,
+                        enter = fadeIn(tween(200)) + expandVertically(tween(200)),
+                        exit = fadeOut(tween(160)) + shrinkVertically(tween(160)),
+                    ) {
+                        OnlineDisconnectedBanner(reduceAnimations = uiState.reduceAnimations)
+                    }
                 }
 
                 // Protagonist 3x3 board gently lowered into natural thumb reach
@@ -472,7 +557,8 @@ fun GameScreenContent(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val reservedVertical = FloatingStatusHeight + StatusToBoardSpacing + ErgonomicBoardTopBias
+                    val blitzReserved = if (showBlitzBar) BlitzBarHeight + StatusToBoardSpacing else 0.dp
+                    val reservedVertical = FloatingStatusHeight + StatusToBoardSpacing + ErgonomicBoardTopBias + blitzReserved
                     val boardSize = minOf(
                         maxWidth,
                         (maxHeight - reservedVertical).coerceAtLeast(180.dp),
@@ -490,6 +576,7 @@ fun GameScreenContent(
                             matchConfig = uiState.matchConfig,
                             isDailyChallengeMode = isDailyMode,
                             dailyStatus = uiState.dailyStatus,
+                            onlineState = onlineState,
                             isCpuThinking = uiState.isCpuThinking,
                             activeRemainingPieces = if (gameState.currentPlayer == Player.X) {
                                 uiState.remainingPiecesX
@@ -502,14 +589,30 @@ fun GameScreenContent(
                             onDismissShiftTip = onDismissShiftTip,
                         )
 
-                        val isCpuTurnOrThinking = (
-                            (isDailyMode || uiState.matchConfig.mode == GameMode.VS_CPU) &&
-                                gameState.currentPlayer == Player.O
-                            ) || uiState.isCpuThinking
-                        val isCpuDefeat = if (isDailyMode) {
-                            uiState.dailyStatus == DailyChallengeStatus.FAILED
-                        } else {
-                            uiState.matchConfig.mode == GameMode.VS_CPU && gameState.winner == Player.O
+                        if (showBlitzBar) {
+                            BlitzTimerBar(
+                                remainingMs = uiState.blitzRemainingMs,
+                                totalMs = uiState.blitzTotalMs,
+                                activePlayer = gameState.currentPlayer,
+                                isActive = uiState.isBlitzTimerActive,
+                                isGameOver = gameState.isGameOver,
+                                reduceAnimations = uiState.reduceAnimations,
+                                modifier = Modifier
+                                    .widthIn(max = boardSize)
+                                    .fillMaxWidth(),
+                            )
+                        }
+
+                        val isCpuTurnOrThinking = !isOnlineMode && (
+                            (
+                                (isDailyMode || uiState.matchConfig.mode == GameMode.VS_CPU) &&
+                                    gameState.currentPlayer == Player.O
+                                ) || uiState.isCpuThinking
+                            )
+                        val isLocalDefeat = when {
+                            isDailyMode -> uiState.dailyStatus == DailyChallengeStatus.FAILED
+                            isOnlineMode -> gameState.winner != null && gameState.winner != onlineState.myPlayer
+                            else -> uiState.matchConfig.mode == GameMode.VS_CPU && gameState.winner == Player.O
                         }
 
                         BoardGrid(
@@ -522,22 +625,27 @@ fun GameScreenContent(
                             onDragPickup = onDragPickup,
                             onDragInvalidDrop = onDragInvalidDrop,
                             isInputEnabled = uiState.isBoardInputEnabled,
-                            showValidMoveHints = !isCpuTurnOrThinking &&
-                                (!isDailyMode || uiState.dailyStatus == DailyChallengeStatus.IN_PROGRESS),
+                            showValidMoveHints = if (isOnlineMode) {
+                                uiState.isMyOnlineTurn
+                            } else {
+                                !isCpuTurnOrThinking &&
+                                    (!isDailyMode || uiState.dailyStatus == DailyChallengeStatus.IN_PROGRESS)
+                            },
                             showVictoryParticles = if (isDailyMode) {
                                 uiState.dailyStatus == DailyChallengeStatus.SOLVED
                             } else {
-                                !isCpuDefeat
+                                !isLocalDefeat
                             },
                             reduceAnimations = uiState.reduceAnimations,
                             highlightShiftTipPieces = showShiftLiveTip,
+                            fadingCells = if (isOnlineMode) onlineState.fadingCells else emptySet(),
                             replayTrigger = replayTrigger,
                             choreographyCallbacks = BoardChoreographyCallbacks(
                                 onCelebrationReady = { celebrationReadyCount++ },
                                 onReplayStarted = { isReplayingWinMove = true },
                                 onReplayPickup = onReplayPickupFeedback,
                                 onReplayLand = onReplayLandFeedback,
-                                onReplayVictory = { onReplayVictoryFeedback(isCpuDefeat) },
+                                onReplayVictory = { onReplayVictoryFeedback(isLocalDefeat) },
                                 onReplayFinished = { isReplayingWinMove = false },
                             ),
                             modifier = Modifier.size(boardSize),
@@ -546,26 +654,44 @@ fun GameScreenContent(
                 }
 
                 // Reserved fixed-height bottom zone
-                if (isDailyMode) {
-                    DailyBottomActionZone(
-                        isVisible = uiState.dailyStatus == DailyChallengeStatus.FAILED,
-                        onRetryDaily = onRetryDaily,
-                        modifier = Modifier
-                            .widthIn(max = 480.dp)
-                            .fillMaxWidth(),
-                    )
-                } else {
-                    BottomActionZone(
-                        winner = gameState.winner,
-                        canReplayWinMove = gameState.winner != null && uiState.lastMove != null,
-                        isReplayingWinMove = isReplayingWinMove,
-                        isVisible = gameState.isGameOver && uiState.seriesWinner == null,
-                        onPlayAgain = onPlayAgain,
-                        onReplayWinMove = { startSlowMoReplay(false, false) },
-                        modifier = Modifier
-                            .widthIn(max = 480.dp)
-                            .fillMaxWidth(),
-                    )
+                when {
+                    isDailyMode -> {
+                        DailyBottomActionZone(
+                            isVisible = uiState.dailyStatus == DailyChallengeStatus.FAILED,
+                            onRetryDaily = onRetryDaily,
+                            modifier = Modifier
+                                .widthIn(max = 480.dp)
+                                .fillMaxWidth(),
+                        )
+                    }
+
+                    isOnlineMode -> {
+                        OnlineBottomActionZone(
+                            onlineState = onlineState,
+                            isVisible = gameState.isGameOver || onlineState.roomStatus == OnlineRoomStatus.TERMINADA,
+                            canReplayWinMove = canReplayWinningShiftMove,
+                            isReplayingWinMove = isReplayingWinMove,
+                            onRequestRematch = onRequestOnlineRematch,
+                            onReplayWinMove = { startSlowMoReplay(false, false) },
+                            modifier = Modifier
+                                .widthIn(max = 480.dp)
+                                .fillMaxWidth(),
+                        )
+                    }
+
+                    else -> {
+                        BottomActionZone(
+                            winner = gameState.winner,
+                            canReplayWinMove = canReplayWinningShiftMove,
+                            isReplayingWinMove = isReplayingWinMove,
+                            isVisible = gameState.isGameOver && uiState.seriesWinner == null,
+                            onPlayAgain = onPlayAgain,
+                            onReplayWinMove = { startSlowMoReplay(false, false) },
+                            modifier = Modifier
+                                .widthIn(max = 480.dp)
+                                .fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }
@@ -605,7 +731,8 @@ fun GameScreenContent(
                 draws = uiState.draws,
                 seriesRoundsPlayed = uiState.seriesRoundsPlayed,
                 seriesTotalMoves = uiState.seriesTotalMoves,
-                canReplayLastMove = uiState.lastMove != null && !isReplayingWinMove,
+                endedByTimeout = gameState.timedOutPlayer != null,
+                canReplayLastMove = canReplayWinningShiftMove && !isReplayingWinMove,
                 onRematch = onRematchSeries,
                 onChangeDifficultyAndRematch = onChangeDifficultyAndRematch,
                 onReplayLastMove = { startSlowMoReplay(true, false) },
@@ -646,6 +773,7 @@ fun GameScreenContent(
         if (showSettingsSheet) {
             SettingsBottomSheet(
                 isDailyChallengeMode = isDailyMode,
+                isOnlineMode = isOnlineMode,
                 isSoundEnabled = uiState.isSoundEnabled,
                 isHapticsEnabled = uiState.isHapticsEnabled,
                 reduceAnimations = uiState.reduceAnimations,
@@ -693,6 +821,7 @@ private fun TopBrandHeader(
     matchConfig: MatchConfig,
     isDailyChallengeMode: Boolean,
     dailyPuzzleNumber: Int,
+    onlineState: OnlineUiState = OnlineUiState(),
     isSoundEnabled: Boolean,
     onNavigateHome: () -> Unit,
     onToggleSound: () -> Unit,
@@ -705,21 +834,23 @@ private fun TopBrandHeader(
         letterSpacing = (-0.4).sp,
     )
 
-    val modeTag = if (isDailyChallengeMode) {
-        stringResource(R.string.daily_subtitle_goal)
-    } else {
-        val seriesHud = stringResource(matchConfig.series.hudLabelRes())
-        when (matchConfig.mode) {
-            GameMode.VS_CPU -> stringResource(
-                R.string.game_mode_tag_vs_cpu,
-                stringResource(matchConfig.cpuDifficulty.labelRes()),
-                seriesHud,
-            )
+    val modeTag = when {
+        isDailyChallengeMode -> stringResource(R.string.daily_subtitle_goal)
+        onlineState.isOnlineMode -> stringResource(R.string.game_mode_tag_online, onlineState.roomCode)
+        else -> {
+            val seriesHud = stringResource(matchConfig.series.hudLabelRes())
+            when (matchConfig.mode) {
+                GameMode.VS_CPU -> stringResource(
+                    R.string.game_mode_tag_vs_cpu,
+                    stringResource(matchConfig.cpuDifficulty.labelRes()),
+                    seriesHud,
+                )
 
-            GameMode.LOCAL_TWO_PLAYERS -> stringResource(
-                R.string.game_mode_tag_local,
-                seriesHud,
-            )
+                GameMode.LOCAL_TWO_PLAYERS -> stringResource(
+                    R.string.game_mode_tag_local,
+                    seriesHud,
+                )
+            }
         }
     }
 
@@ -788,17 +919,110 @@ private fun TopBrandHeader(
                     }
                 }
 
-                Text(
-                    text = modeTag,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.15.sp,
-                    ),
-                    color = TextHudBright,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = modeTag,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.15.sp,
+                        ),
+                        color = TextHudBright,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    if (onlineState.isOnlineMode) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(CellWellTop.copy(alpha = 0.92f))
+                                .border(0.85.dp, SubtleOutline, CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                        ) {
+                            Text(
+                                text = stringResource(onlineState.onlineMode.hudBadgeRes()),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = TextHudBright,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+
+                        val myOnlinePlayer = onlineState.myPlayer ?: Player.X
+                        val myAccent = myOnlinePlayer.accentColor()
+                        val myContainer = myOnlinePlayer.containerColor()
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(myContainer.copy(alpha = 0.92f))
+                                .border(0.85.dp, myAccent.copy(alpha = 0.85f), CircleShape)
+                                .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.online_you_badge, myOnlinePlayer.name),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                ),
+                                color = myAccent,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    } else if (!isDailyChallengeMode && matchConfig.variant == GameVariant.CLASSIC) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(CellWellTop.copy(alpha = 0.92f))
+                                .border(0.85.dp, SubtleOutline, CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.game_hud_classic_badge),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = TextHudBright,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    if (!isDailyChallengeMode && matchConfig.isBlitzEnabled) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(BlitzBadgeContainer.copy(alpha = 0.92f))
+                                .border(0.85.dp, BlitzBadgeAccent.copy(alpha = 0.80f), CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            BlitzBoltIcon(
+                                tint = BlitzBadgeAccent,
+                                modifier = Modifier.size(9.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.game_hud_blitz_badge),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = BlitzBadgeAccent,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -1146,15 +1370,143 @@ private fun DailyChallengeHudPill(
     }
 }
 
+@Composable
+private fun BlitzTimerBar(
+    remainingMs: Long,
+    totalMs: Long,
+    activePlayer: Player,
+    isActive: Boolean,
+    isGameOver: Boolean,
+    reduceAnimations: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val isPreview = LocalInspectionMode.current
+    val fraction = if (totalMs > 0L) {
+        (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val isUrgent = !isGameOver && isActive && remainingMs in 1L..2_000L
+
+    val barColor by animateColorAsState(
+        targetValue = when {
+            isUrgent -> BlitzUrgentColor
+            isGameOver && remainingMs == 0L -> BlitzUrgentColor.copy(alpha = 0.72f)
+            else -> activePlayer.accentColor()
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "blitzBarColor",
+    )
+
+    val urgentPulseState = if (isUrgent && !reduceAnimations && !isPreview) {
+        val transition = rememberInfiniteTransition(label = "blitzUrgentPulse")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "blitzUrgentAlpha",
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+
+    val formattedSeconds = String.format(Locale.US, "%.1fs", remainingMs / 1000f)
+    val a11ySeconds = stringResource(R.string.a11y_blitz_timer_seconds, formattedSeconds)
+
+    Row(
+        modifier = modifier
+            .height(BlitzBarHeight)
+            .padding(horizontal = 4.dp)
+            .semantics { contentDescription = a11ySeconds },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        BlitzBoltIcon(
+            tint = if (isActive || isUrgent) barColor else TextSecondary,
+            modifier = Modifier
+                .size(13.dp)
+                .graphicsLayer {
+                    val scale = 1f + 0.14f * urgentPulseState.value
+                    scaleX = scale
+                    scaleY = scale
+                },
+        )
+
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .height(6.dp),
+        ) {
+            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+            drawRoundRect(
+                color = CellWellTop.copy(alpha = 0.92f),
+                cornerRadius = radius,
+            )
+            val fillWidth = (size.width * fraction).coerceIn(0f, size.width)
+            if (fillWidth > 0.5f) {
+                val pulseBoost = if (isUrgent) 0.15f * urgentPulseState.value else 0f
+                drawRoundRect(
+                    color = barColor.copy(alpha = (0.85f + pulseBoost).coerceIn(0f, 1f)),
+                    size = Size(fillWidth, size.height),
+                    cornerRadius = radius,
+                )
+            }
+        }
+
+        Text(
+            text = formattedSeconds,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+            ),
+            color = if (isUrgent) BlitzUrgentColor else TextHudBright,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.graphicsLayer {
+                alpha = if (isActive || isGameOver) 1f else 0.70f
+            },
+        )
+    }
+}
+
+@Composable
+private fun BlitzBoltIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val boltPath = Path().apply {
+            moveTo(w * 0.58f, h * 0.05f)
+            lineTo(w * 0.18f, h * 0.56f)
+            lineTo(w * 0.48f, h * 0.56f)
+            lineTo(w * 0.40f, h * 0.95f)
+            lineTo(w * 0.82f, h * 0.44f)
+            lineTo(w * 0.52f, h * 0.44f)
+            close()
+        }
+        drawPath(path = boltPath, color = tint)
+    }
+}
+
 private data class PhaseStatusUiKey(
     val winner: Player?,
+    val timedOutPlayer: Player?,
     val drawReason: DrawReason?,
     val currentPlayer: Player,
     val phase: GamePhase,
+    val variant: GameVariant,
     val currentPositionRepetitions: Int,
     val isVsCpu: Boolean,
     val isDailyChallengeMode: Boolean,
     val dailyStatus: DailyChallengeStatus,
+    val isOnlineMode: Boolean,
+    val myOnlinePlayer: Player?,
     val isCpuThinking: Boolean,
     val activeRemainingPieces: Int,
     val isSelectionActive: Boolean,
@@ -1168,6 +1520,7 @@ private fun FloatingPhaseStatus(
     matchConfig: MatchConfig,
     isDailyChallengeMode: Boolean,
     dailyStatus: DailyChallengeStatus,
+    onlineState: OnlineUiState = OnlineUiState(),
     isCpuThinking: Boolean,
     activeRemainingPieces: Int,
     isMovementSelectionActive: Boolean,
@@ -1188,13 +1541,17 @@ private fun FloatingPhaseStatus(
 
     val statusKey = PhaseStatusUiKey(
         winner = gameState.winner,
+        timedOutPlayer = gameState.timedOutPlayer,
         drawReason = gameState.drawReason,
         currentPlayer = gameState.currentPlayer,
         phase = gameState.phase,
+        variant = gameState.variant,
         currentPositionRepetitions = gameState.currentPositionRepetitions,
         isVsCpu = matchConfig.mode == GameMode.VS_CPU,
         isDailyChallengeMode = isDailyChallengeMode,
         dailyStatus = dailyStatus,
+        isOnlineMode = onlineState.isOnlineMode,
+        myOnlinePlayer = onlineState.myPlayer,
         isCpuThinking = isCpuThinking,
         activeRemainingPieces = activeRemainingPieces,
         isSelectionActive = isMovementSelectionActive,
@@ -1323,10 +1680,46 @@ private fun FloatingPhaseStatus(
                     }
                 }
 
+                state.winner != null && state.timedOutPlayer != null -> {
+                    val winAccent = state.winner.accentColor()
+                    val pillShape = RoundedCornerShape(50)
+                    Row(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .background(BlitzBadgeContainer.copy(alpha = 0.90f))
+                            .border(1.25.dp, BlitzUrgentColor.copy(alpha = 0.85f), pillShape)
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BlitzBoltIcon(
+                            tint = BlitzUrgentColor,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.game_status_timeout),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.2).sp,
+                            ),
+                            color = winAccent,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
                 state.winner != null -> {
                     val winAccent = state.winner.accentColor()
                     val pillShape = RoundedCornerShape(50)
                     val winnerText = when {
+                        state.isOnlineMode && state.winner == state.myOnlinePlayer ->
+                            stringResource(R.string.online_status_you_won)
+
+                        state.isOnlineMode ->
+                            stringResource(R.string.online_status_opponent_won, state.winner.name)
+
                         state.isVsCpu && state.winner == Player.O ->
                             stringResource(R.string.game_status_cpu_wins_round)
 
@@ -1368,6 +1761,7 @@ private fun FloatingPhaseStatus(
                         when (state.drawReason) {
                             DrawReason.THREEFOLD_REPETITION -> R.string.game_status_draw_threefold
                             DrawReason.MOVE_LIMIT -> R.string.game_status_draw_move_limit_explicit
+                            DrawReason.BOARD_FULL -> R.string.game_status_draw_board_full
                         },
                     )
                     Row(
@@ -1392,6 +1786,116 @@ private fun FloatingPhaseStatus(
                                 fontWeight = FontWeight.Bold,
                             ),
                             color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
+                state.isOnlineMode -> {
+                    val isMyTurn = state.myOnlinePlayer == state.currentPlayer
+                    val turnAccent = state.currentPlayer.accentColor()
+                    if (isMyTurn) {
+                        val myTurnText = when {
+                            state.variant == GameVariant.SHIFT &&
+                                state.phase == GamePhase.MOVEMENT &&
+                                state.isSelectionActive ->
+                                stringResource(R.string.online_turn_yours_pick_empty, state.currentPlayer.name)
+
+                            state.variant == GameVariant.SHIFT &&
+                                state.phase == GamePhase.MOVEMENT ->
+                                stringResource(R.string.online_turn_yours_slide, state.currentPlayer.name)
+
+                            else -> stringResource(R.string.online_turn_yours_place, state.currentPlayer.name)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(state.currentPlayer.containerColor().copy(alpha = 0.88f))
+                                .border(1.15.dp, turnAccent.copy(alpha = 0.85f), CircleShape)
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PieceView(
+                                player = state.currentPlayer,
+                                modifier = Modifier.size(16.dp),
+                                isHighlighted = true,
+                                strokeWidthFraction = 0.24f,
+                                showDepth = false,
+                            )
+                            Text(
+                                text = myTurnText,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(CellWellTop.copy(alpha = 0.72f))
+                                .border(0.9.dp, SubtleOutline.copy(alpha = 0.85f), CircleShape)
+                                .padding(horizontal = 13.dp, vertical = 5.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.5.dp)
+                                    .clip(CircleShape)
+                                    .background(turnAccent),
+                            )
+                            Text(
+                                text = stringResource(R.string.online_turn_opponent, state.currentPlayer.name),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = TextHudBright,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+
+                state.variant == GameVariant.CLASSIC -> {
+                    val classicText = when {
+                        state.isVsCpu && (state.isCpuThinking || state.currentPlayer == Player.O) ->
+                            stringResource(R.string.game_status_cpu_turn)
+
+                        state.isVsCpu -> stringResource(R.string.game_status_your_turn_x)
+                        else -> stringResource(R.string.game_status_player_turn, state.currentPlayer.name)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(CellWellTop.copy(alpha = 0.68f))
+                            .border(0.9.dp, SubtleOutline.copy(alpha = 0.80f), CircleShape)
+                            .padding(horizontal = 13.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(accent),
+                        )
+                        Text(
+                            text = classicText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.15.sp,
+                            ),
+                            color = TextHudBright,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -1921,6 +2425,172 @@ private fun shareDailyChallengeResult(
 }
 
 @Composable
+private fun OnlineDisconnectedBanner(
+    reduceAnimations: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val isPreview = LocalInspectionMode.current
+    val pulseAlpha = if (!reduceAnimations && !isPreview) {
+        val transition = rememberInfiniteTransition(label = "rivalDisconnectedPulse")
+        val animated by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "rivalDisconnectedAlpha",
+        )
+        animated
+    } else {
+        0.9f
+    }
+
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DisconnectedWarnContainer.copy(alpha = 0.88f))
+            .border(1.dp, DisconnectedWarnColor.copy(alpha = 0.72f), shape)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .graphicsLayer { alpha = pulseAlpha }
+                .clip(CircleShape)
+                .background(DisconnectedWarnColor),
+        )
+        Text(
+            text = stringResource(R.string.online_rival_disconnected_banner),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = DisconnectedWarnColor,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun OnlineBottomActionZone(
+    onlineState: OnlineUiState,
+    isVisible: Boolean,
+    canReplayWinMove: Boolean,
+    isReplayingWinMove: Boolean,
+    onRequestRematch: () -> Unit,
+    onReplayWinMove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val myPlayer = onlineState.myPlayer ?: Player.X
+    val rivalPlayer = myPlayer.opponent()
+    val myWanted = onlineState.myWantsRematch
+    val rivalWanted = onlineState.opponentWantsRematch
+
+    val buttonAccent = when {
+        !myWanted && rivalWanted -> rivalPlayer.accentColor()
+        else -> myPlayer.accentColor()
+    }
+    val buttonText = when {
+        myWanted -> stringResource(R.string.online_rematch_waiting)
+        rivalWanted -> stringResource(R.string.online_rematch_accept)
+        else -> stringResource(R.string.online_rematch_request)
+    }
+    val buttonEnabled = !myWanted && !onlineState.isRequestingRematch
+
+    Box(
+        modifier = modifier.height(OnlineBottomZoneHeight),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedVisibility(
+            visible = isVisible,
+            enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.92f, animationSpec = tween(240)),
+            exit = fadeOut(tween(170)) + scaleOut(targetScale = 0.92f, animationSpec = tween(170)),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AnimatedVisibility(
+                    visible = !myWanted && rivalWanted,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(140)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(rivalPlayer.containerColor().copy(alpha = 0.90f))
+                            .border(1.dp, rivalPlayer.accentColor().copy(alpha = 0.80f), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 3.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(rivalPlayer.accentColor()),
+                        )
+                        Text(
+                            text = stringResource(R.string.online_rematch_rival_requested_pill),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ShiftActionButton(
+                        text = buttonText,
+                        accentColor = buttonAccent,
+                        compact = true,
+                        minWidth = if (canReplayWinMove) 164.dp else 204.dp,
+                        maxWidth = if (canReplayWinMove) 224.dp else 256.dp,
+                        horizontalPadding = if (canReplayWinMove) 18.dp else 24.dp,
+                        enabled = buttonEnabled,
+                        onClick = onRequestRematch,
+                        icon = { tint ->
+                            ShiftReplayIcon(
+                                tint = tint,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        },
+                    )
+
+                    if (canReplayWinMove) {
+                        ShiftSecondaryCapsuleButton(
+                            text = stringResource(R.string.game_action_replay),
+                            accentColor = buttonAccent,
+                            enabled = !isReplayingWinMove,
+                            onClick = onReplayWinMove,
+                            icon = { tint ->
+                                ShiftPlayIcon(
+                                    tint = tint,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun BottomActionZone(
     winner: Player?,
     canReplayWinMove: Boolean,
@@ -1993,6 +2663,7 @@ private fun SeriesResultOverlay(
     draws: Int,
     seriesRoundsPlayed: Int,
     seriesTotalMoves: Int,
+    endedByTimeout: Boolean,
     canReplayLastMove: Boolean,
     onRematch: () -> Unit,
     onChangeDifficultyAndRematch: (CpuDifficulty) -> Unit,
@@ -2015,7 +2686,7 @@ private fun SeriesResultOverlay(
     }
 
     val seriesLabel = stringResource(matchConfig.series.labelRes())
-    val subtitle = when (matchConfig.mode) {
+    val baseSubtitle = when (matchConfig.mode) {
         GameMode.VS_CPU -> stringResource(
             R.string.series_subtitle_vs_cpu,
             seriesLabel,
@@ -2023,6 +2694,11 @@ private fun SeriesResultOverlay(
         )
 
         GameMode.LOCAL_TWO_PLAYERS -> stringResource(R.string.series_subtitle_local, seriesLabel)
+    }
+    val subtitle = if (endedByTimeout) {
+        baseSubtitle + stringResource(R.string.series_subtitle_timeout_suffix)
+    } else {
+        baseSubtitle
     }
 
     val suggestedDifficulty: Pair<String, CpuDifficulty>? = if (matchConfig.mode == GameMode.VS_CPU) {
@@ -2335,6 +3011,7 @@ private fun SeriesResultOverlay(
 @Composable
 private fun SettingsBottomSheet(
     isDailyChallengeMode: Boolean,
+    isOnlineMode: Boolean = false,
     isSoundEnabled: Boolean,
     isHapticsEnabled: Boolean,
     reduceAnimations: Boolean,
@@ -2407,41 +3084,43 @@ private fun SettingsBottomSheet(
 
             SheetActionRow(
                 title = stringResource(
-                    if (isDailyChallengeMode) {
-                        R.string.settings_daily_go_home_title
-                    } else {
-                        R.string.settings_go_home_title
+                    when {
+                        isOnlineMode -> R.string.settings_online_leave_title
+                        isDailyChallengeMode -> R.string.settings_daily_go_home_title
+                        else -> R.string.settings_go_home_title
                     },
                 ),
                 subtitle = stringResource(
-                    if (isDailyChallengeMode) {
-                        R.string.settings_daily_go_home_subtitle
-                    } else {
-                        R.string.settings_go_home_subtitle
+                    when {
+                        isOnlineMode -> R.string.settings_online_leave_subtitle
+                        isDailyChallengeMode -> R.string.settings_daily_go_home_subtitle
+                        else -> R.string.settings_go_home_subtitle
                     },
                 ),
                 onClick = onNavigateHome,
             )
 
-            SheetActionRow(
-                title = stringResource(
-                    if (isDailyChallengeMode) {
-                        R.string.settings_daily_retry_title
-                    } else {
-                        R.string.settings_reset_round_title
-                    },
-                ),
-                subtitle = stringResource(
-                    if (isDailyChallengeMode) {
-                        R.string.settings_daily_retry_subtitle
-                    } else {
-                        R.string.settings_reset_round_subtitle
-                    },
-                ),
-                onClick = onResetRound,
-            )
+            if (!isOnlineMode) {
+                SheetActionRow(
+                    title = stringResource(
+                        if (isDailyChallengeMode) {
+                            R.string.settings_daily_retry_title
+                        } else {
+                            R.string.settings_reset_round_title
+                        },
+                    ),
+                    subtitle = stringResource(
+                        if (isDailyChallengeMode) {
+                            R.string.settings_daily_retry_subtitle
+                        } else {
+                            R.string.settings_reset_round_subtitle
+                        },
+                    ),
+                    onClick = onResetRound,
+                )
+            }
 
-            if (!isDailyChallengeMode) {
+            if (!isDailyChallengeMode && !isOnlineMode) {
                 SheetActionRow(
                     title = stringResource(R.string.settings_reset_scores_title),
                     subtitle = stringResource(R.string.settings_reset_scores_subtitle),
@@ -2986,6 +3665,51 @@ private fun GameScreenDailySolvedPreview() {
             onCellTap = {},
             onPlayAgain = {},
             onRetryDaily = {},
+            onResetScores = {},
+            onToggleSound = {},
+        )
+    }
+}
+
+@Preview(
+    name = "8. Clásico + Modo Blitz (5s)",
+    showBackground = true,
+    backgroundColor = 0xFF0C0E13,
+)
+@Composable
+private fun GameScreenClassicBlitzPreview() {
+    val gameState = GameState(
+        board = listOf(
+            Player.X, Player.O, null,
+            null, Player.X, null,
+            Player.O, null, null,
+        ),
+        currentPlayer = Player.X,
+        phase = GamePhase.PLACEMENT,
+        variant = GameVariant.CLASSIC,
+    )
+    ShiftXOTheme {
+        GameScreenContent(
+            uiState = GameUiState(
+                gameState = gameState,
+                pieces = gameState.toUiPieces(),
+                matchConfig = MatchConfig(
+                    mode = GameMode.VS_CPU,
+                    cpuDifficulty = CpuDifficulty.HARD,
+                    series = MatchSeries.BEST_OF_3,
+                    variant = GameVariant.CLASSIC,
+                    isBlitzEnabled = true,
+                ),
+                scoreX = 1,
+                scoreO = 0,
+                blitzTotalMs = 5_000L,
+                blitzRemainingMs = 1_600L,
+                isBlitzTimerActive = true,
+                completedRounds = 3,
+                hasSeenShiftTip = true,
+            ),
+            onCellTap = {},
+            onPlayAgain = {},
             onResetScores = {},
             onToggleSound = {},
         )
