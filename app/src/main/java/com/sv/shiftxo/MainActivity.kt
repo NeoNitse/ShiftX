@@ -52,6 +52,18 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onStart() {
+        super.onStart()
+        gameViewModel.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            gameViewModel.onAppBackgrounded()
+        }
+    }
 }
 
 @Composable

@@ -14,9 +14,15 @@ import com.sv.shiftxo.data.remote.calculateTurnOutcome
 import com.sv.shiftxo.data.remote.forSeat
 import com.sv.shiftxo.data.remote.withSeat
 import com.sv.shiftxo.domain.model.GamePhase
+import com.sv.shiftxo.domain.model.GameVariant
 import com.sv.shiftxo.domain.model.Player
 import com.sv.shiftxo.presentation.state.GameFeedbackEvent
+import com.sv.shiftxo.presentation.state.GameMode
+import com.sv.shiftxo.presentation.state.MatchConfig
+import com.sv.shiftxo.presentation.state.OnlineUiState
+import com.sv.shiftxo.presentation.ui.components.hitTestBoardCell
 import com.sv.shiftxo.presentation.ui.sanitizeRoomCodeInput
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -292,17 +298,379 @@ class OnlineGameViewModelTest {
         assertTrue(vmX.uiState.value.onlineState.isWaitingForOpponent)
         assertEquals(true, fakeRepo.currentSala()?.jugadores?.x?.conectado)
 
-        // Cancel waiting room (Back in waiting view) -> marks conectado = false and stays in lobby
+        // Cancel waiting room (Back in waiting view) -> deletes empty waiting room and stays in lobby
         vmX.leaveOnlineRoom(exitOnlineMode = false)
         assertFalse(vmX.uiState.value.onlineState.isWaitingForOpponent)
         assertTrue(vmX.uiState.value.onlineState.isOnlineMode)
         assertEquals("", vmX.uiState.value.onlineState.roomCode)
-        assertEquals(false, fakeRepo.currentSala()?.jugadores?.x?.conectado)
+        assertNull(fakeRepo.currentSala())
 
-        // Exit online mode completely -> restores saved local MatchConfig
+        // Exit online mode completely -> restores saved local MatchConfig and goes offline
         vmX.leaveOnlineRoom(exitOnlineMode = true)
         assertFalse(vmX.uiState.value.onlineState.isOnlineMode)
         assertEquals(initialLocalConfig, vmX.uiState.value.matchConfig)
+        assertEquals(false, fakeRepo.isConnectionOnline)
+    }
+
+    @Test
+    fun `backgrounding in ESPERANDO goes offline without deleting room so rival can still join while sharing code`() {
+        val fakeRepo = FakeOnlineRoomRepository()
+        val vmX = createTestViewModel(fakeRepo, uid = "uid-x")
+        val vmO = createTestViewModel(fakeRepo, uid = "uid-o")
+
+        vmX.createOnlineRoom(mode = OnlineGameMode.SHIFT)
+        val roomCode = vmX.uiState.value.onlineState.roomCode
+        assertTrue(vmX.uiState.value.onlineState.isWaitingForOpponent)
+        assertEquals(true, fakeRepo.isConnectionOnline)
+
+        // Creator switches to WhatsApp (ON_STOP) -> goes offline, room MUST NOT be deleted
+        vmX.onAppBackgrounded()
+        assertEquals(false, fakeRepo.isConnectionOnline)
+        assertNotNull(fakeRepo.currentSala())
+        assertEquals(OnlineRoomStatus.ESPERANDO, fakeRepo.currentSala()?.estado)
+
+        // Simulate server onDisconnect firing while creator is in WhatsApp
+        fakeRepo.setConnected(OnlineSeat.X, false)
+
+        // Rival O joins while creator is briefly away -> succeeds and moves room to JUGANDO
+        vmO.joinOnlineRoom(roomCode)
+        assertEquals(OnlineRoomStatus.JUGANDO, fakeRepo.currentSala()?.estado)
+
+        // Creator returns from WhatsApp (ON_START) -> goes online and immediately enters JUGANDO
+        vmX.onAppForegrounded()
+        assertEquals(true, fakeRepo.isConnectionOnline)
+        assertEquals(OnlineRoomStatus.JUGANDO, vmX.uiState.value.onlineState.roomStatus)
+        assertTrue(vmX.uiState.value.onlineState.isMatchReadyOrActive)
+    }
+
+    @Test
+    fun `leaving active match to HOME flushes leaveRoom strictly before goOffline and foregrounding on HOME stays offline`() {
+        val fakeRepo = FakeOnlineRoomRepository()
+        val vmX = createTestViewModel(fakeRepo, uid = "uid-x")
+        val vmO = createTestViewModel(fakeRepo, uid = "uid-o")
+
+        vmX.createOnlineRoom(mode = OnlineGameMode.SHIFT)
+        vmO.joinOnlineRoom(vmX.uiState.value.onlineState.roomCode)
+        fakeRepo.clearEvents()
+
+        // Exit active match to HOME
+        vmX.leaveOnlineRoom(exitOnlineMode = true)
+
+        // Active room is NOT deleted, X is marked disconnected, and goOffline happens AFTER leaveRoom
+        assertNotNull(fakeRepo.currentSala())
+        assertEquals(false, fakeRepo.currentSala()?.jugadores?.x?.conectado)
+        assertEquals(
+            listOf("leaveRoom:X:delete=false", "connection:false"),
+            fakeRepo.eventLog,
+        )
+
+        // Returning to foreground while on HOME must NOT reconnect Firebase
+        fakeRepo.clearEvents()
+        vmX.onAppForegrounded()
+        assertTrue(fakeRepo.eventLog.isEmpty())
+    }
+
+    @Test
+    fun `onCleared cleans up active waiting room on independent scope and goes offline`() {
+        val fakeRepo = FakeOnlineRoomRepository()
+        val vmX = createTestViewModel(fakeRepo, uid = "uid-x")
+
+        vmX.createOnlineRoom(mode = OnlineGameMode.INFINITO)
+        assertNotNull(fakeRepo.currentSala())
+        fakeRepo.clearEvents()
+
+        // Trigger protected ViewModel.onCleared() via reflection
+        val onClearedMethod = GameViewModel::class.java.getDeclaredMethod("onCleared")
+        onClearedMethod.isAccessible = true
+        onClearedMethod.invoke(vmX)
+
+        assertNull(fakeRepo.currentSala())
+        assertEquals(
+            listOf("leaveRoom:X:delete=true", "connection:false"),
+            fakeRepo.eventLog,
+        )
+    }
+
+    @Test
+    fun `hitTestBoardCell keeps full cell area symmetric across gaps and discards gap center cleanly`() {
+        val padding = 10f
+        val cell = 100f
+        val gap = 9f
+        // Columns: col0=[10..110], gap01=(110..119), col1=[119..219], gap12=(219..228), col2=[228..328]
+
+        // Centers of all 9 cells
+        for (row in 0..2) {
+            for (col in 0..2) {
+                val cx = padding + col * (cell + gap) + cell / 2f
+                val cy = padding + row * (cell + gap) + cell / 2f
+                assertEquals(row * 3 + col, hitTestBoardCell(cx, cy, padding, cell, gap))
+            }
+        }
+
+        // Exact visible cell edges remain 100% hittable
+        assertEquals(0, hitTestBoardCell(10f, 10f, padding, cell, gap))
+        assertEquals(0, hitTestBoardCell(110f, 110f, padding, cell, gap))
+        assertEquals(1, hitTestBoardCell(119f, 50f, padding, cell, gap))
+        assertEquals(2, hitTestBoardCell(328f, 50f, padding, cell, gap))
+
+        // Symmetric cushion: 2px outside left edge of col 1 (x = 117) hits col 1, NOT col 0
+        assertEquals(1, hitTestBoardCell(117f, 50f, padding, cell, gap))
+        // 2px outside right edge of col 0 (x = 112) hits col 0
+        assertEquals(0, hitTestBoardCell(112f, 50f, padding, cell, gap))
+        // Exact center of gap 0-1 (x = 114.5) is discarded cleanly as null
+        assertNull(hitTestBoardCell(114.5f, 50f, padding, cell, gap))
+        // Exact center of vertical gap 1-2 (y = 223.5) is discarded cleanly as null
+        assertNull(hitTestBoardCell(50f, 223.5f, padding, cell, gap))
+
+        // Outside board bounds
+        assertNull(hitTestBoardCell(5f, 50f, padding, cell, gap))
+        assertNull(hitTestBoardCell(335f, 50f, padding, cell, gap))
+    }
+
+    @Test
+    fun `drag pickup syncs selectedCellIndex in both local and online SHIFT so subsequent tap moves the right piece`() {
+        // 1. Online SHIFT
+        val fakeRepo = FakeOnlineRoomRepository()
+        val vmX = createTestViewModel(fakeRepo, uid = "uid-x")
+        val vmO = createTestViewModel(fakeRepo, uid = "uid-o")
+        val eventsX = mutableListOf<GameFeedbackEvent>()
+        val jobOnline = collectFeedback(vmX, eventsX)
+
+        try {
+            vmX.createOnlineRoom(mode = OnlineGameMode.SHIFT)
+            vmO.joinOnlineRoom(vmX.uiState.value.onlineState.roomCode)
+
+            // X: 0, 4, 5 | O: 1, 2, 3 -> MOVEMENT, X's turn
+            vmX.onCellTap(0)
+            vmO.onCellTap(1)
+            vmX.onCellTap(4)
+            vmO.onCellTap(2)
+            vmX.onCellTap(5)
+            vmO.onCellTap(3)
+            assertEquals(6, fakeRepo.submitMoveCalls)
+            eventsX.clear()
+
+            // Select piece 0 first, then micro-wobble (onDragPickup) on piece 5 -> MUST switch selection to 5
+            vmX.onCellTap(0)
+            assertEquals(0, vmX.uiState.value.gameState.selectedCellIndex)
+            vmX.onDragPickup(5)
+            assertEquals(5, vmX.uiState.value.gameState.selectedCellIndex)
+            assertEquals(6, fakeRepo.submitMoveCalls) // 0 Firebase writes!
+
+            // Tapping empty cell 8 now moves piece 5 (NOT stale piece 0!)
+            vmX.onCellTap(8)
+            assertEquals(7, fakeRepo.submitMoveCalls)
+            assertEquals(5, fakeRepo.lastFromCell)
+            assertEquals(8, fakeRepo.lastToCell)
+            assertEquals(Player.X, vmX.uiState.value.gameState.board[0])
+            assertNull(vmX.uiState.value.gameState.board[5])
+            assertEquals(Player.X, vmX.uiState.value.gameState.board[8])
+        } finally {
+            jobOnline.cancel()
+        }
+
+        // 2. Local SHIFT
+        val localVm = createTestViewModel(FakeOnlineRoomRepository(), uid = "local")
+        val localEvents = mutableListOf<GameFeedbackEvent>()
+        val jobLocal = collectFeedback(localVm, localEvents)
+        try {
+            localVm.startNewMatch(
+                MatchConfig(
+                    mode = GameMode.LOCAL_TWO_PLAYERS,
+                    variant = GameVariant.SHIFT,
+                ),
+            )
+            listOf(0, 1, 4, 2, 5, 3).forEach { localVm.onCellTap(it) }
+            assertEquals(GamePhase.MOVEMENT, localVm.uiState.value.gameState.phase)
+            localEvents.clear()
+
+            // Select 0, then onDragPickup(5) switches local selection to 5
+            localVm.onCellTap(0)
+            localVm.onDragPickup(5)
+            assertEquals(5, localVm.uiState.value.gameState.selectedCellIndex)
+
+            // Micro-wobble deselect on already-selected 5 clears selection quietly without extra sound
+            val soundCountBeforeDeselect = localEvents.size
+            localVm.onDeselectCell(5)
+            assertNull(localVm.uiState.value.gameState.selectedCellIndex)
+            assertEquals(soundCountBeforeDeselect, localEvents.size)
+
+            // Micro-wobble pickup from null selects 5, then tap 8 moves 5 -> 8
+            localVm.onDragPickup(5)
+            assertEquals(5, localVm.uiState.value.gameState.selectedCellIndex)
+            localVm.onCellTap(8)
+            assertNull(localVm.uiState.value.gameState.board[5])
+            assertEquals(Player.X, localVm.uiState.value.gameState.board[8])
+        } finally {
+            jobLocal.cancel()
+        }
+    }
+
+    @Test
+    fun `online lobby defaults to SHIFT and tapping an occupied cell in INFINITO emits InvalidAction`() {
+        assertEquals(OnlineGameMode.SHIFT, OnlineUiState().selectedLobbyMode)
+
+        val fakeRepo = FakeOnlineRoomRepository()
+        val vmX = createTestViewModel(fakeRepo, uid = "uid-x")
+        val vmO = createTestViewModel(fakeRepo, uid = "uid-o")
+        val eventsX = mutableListOf<GameFeedbackEvent>()
+        val collectJob = collectFeedback(vmX, eventsX)
+
+        try {
+            vmX.createOnlineRoom(mode = OnlineGameMode.INFINITO)
+            vmO.joinOnlineRoom(vmX.uiState.value.onlineState.roomCode)
+
+            vmX.onCellTap(0)
+            vmO.onCellTap(1)
+            eventsX.clear()
+
+            // X taps already-occupied own cell 0 in INFINITO -> InvalidAction feedback, 0 new moves sent
+            val callsBefore = fakeRepo.submitMoveCalls
+            vmX.onCellTap(0)
+            assertEquals(callsBefore, fakeRepo.submitMoveCalls)
+            assertEquals(listOf<GameFeedbackEvent>(GameFeedbackEvent.InvalidAction), eventsX)
+        } finally {
+            collectJob.cancel()
+        }
+    }
+
+    @Test
+    fun `optimistic winning drag move fires once without duplicates on confirmation and preserves rival SHIFT glide and rematch reset`() {
+        val fakeRepo = FakeOnlineRoomRepository()
+        val vmX = createTestViewModel(fakeRepo, uid = "uid-x")
+        val vmO = createTestViewModel(fakeRepo, uid = "uid-o")
+        val eventsX = mutableListOf<GameFeedbackEvent>()
+        val eventsO = mutableListOf<GameFeedbackEvent>()
+        val jobX = collectFeedback(vmX, eventsX)
+        val jobO = collectFeedback(vmO, eventsO)
+
+        try {
+            vmX.createOnlineRoom(mode = OnlineGameMode.SHIFT)
+            vmO.joinOnlineRoom(vmX.uiState.value.onlineState.roomCode)
+
+            // 6 placements without winner -> X: 0, 4, 5 | O: 1, 2, 3 -> MOVEMENT, X's turn
+            vmX.onCellTap(0)
+            vmO.onCellTap(1)
+            vmX.onCellTap(4)
+            vmO.onCellTap(2)
+            vmX.onCellTap(5)
+            vmO.onCellTap(3)
+
+            val xPiece5IdOnX = vmX.uiState.value.pieces.first { it.cellIndex == 5 }.id
+            val xPiece5IdOnO = vmO.uiState.value.pieces.first { it.cellIndex == 5 }.id
+            eventsX.clear()
+            eventsO.clear()
+
+            // Defer server commit so we can inspect optimistic state at t = 0 ms
+            val gate = fakeRepo.armDeferredSubmit()
+            vmX.onDragMove(fromIndex = 5, toIndex = 8)
+
+            // 1. Optimistic state at t = 0 ms (before server responds): immediate drag settle + victory!
+            val optimisticStateX = vmX.uiState.value
+            assertTrue(optimisticStateX.onlineState.isSubmittingMove)
+            assertNull(optimisticStateX.gameState.board[5])
+            assertEquals(Player.X, optimisticStateX.gameState.board[8])
+            assertEquals(Player.X, optimisticStateX.gameState.winner)
+            assertEquals(1, optimisticStateX.scoreX)
+            assertEquals(xPiece5IdOnX, optimisticStateX.pieces.first { it.cellIndex == 8 }.id)
+            assertEquals(5, optimisticStateX.lastMove?.fromIndex)
+            assertEquals(8, optimisticStateX.lastMove?.toIndex)
+            assertEquals(true, optimisticStateX.lastLanding?.isDragDrop)
+            assertEquals(listOf(GameFeedbackEvent.PieceMoved(7), GameFeedbackEvent.RoundWon(Player.X)), eventsX)
+            val optimisticLandingSeq = optimisticStateX.lastLanding?.sequence
+
+            // Simulate rival presence flicker at pre-commit secuencia = 6 while move 7 is in-flight
+            fakeRepo.setConnected(OnlineSeat.O, false)
+            assertEquals(Player.X, vmX.uiState.value.gameState.winner)
+            assertEquals(7, vmX.uiState.value.onlineState.lastSequence)
+            fakeRepo.setConnected(OnlineSeat.O, true)
+
+            // 2. Server confirms move 7 -> ZERO duplicate effects, score stays 1, landing sequence unchanged!
+            gate.complete(true)
+            assertFalse(vmX.uiState.value.onlineState.isSubmittingMove)
+            assertEquals(1, vmX.uiState.value.scoreX)
+            assertEquals(optimisticLandingSeq, vmX.uiState.value.lastLanding?.sequence)
+            assertEquals(listOf(GameFeedbackEvent.PieceMoved(7), GameFeedbackEvent.RoundWon(Player.X)), eventsX)
+
+            // 3. Rival (O) received move 7 with casillaOrigen = 5 -> preserves UiPiece.id, ghost trail & replay!
+            assertEquals(5, fakeRepo.currentSala()?.partida?.ultimoMovimiento?.casillaOrigen)
+            assertEquals(8, fakeRepo.currentSala()?.partida?.ultimoMovimiento?.casilla)
+            assertEquals(xPiece5IdOnO, vmO.uiState.value.pieces.first { it.cellIndex == 8 }.id)
+            assertEquals(5, vmO.uiState.value.lastMove?.fromIndex)
+            assertEquals(8, vmO.uiState.value.lastMove?.toIndex)
+            assertEquals(true, vmO.uiState.value.lastMove?.isWinningMove)
+            assertEquals(true, vmO.uiState.value.lastLanding?.isMove)
+            assertEquals(listOf(GameFeedbackEvent.PieceMoved(7), GameFeedbackEvent.RoundLost), eventsO)
+
+            // 4. Rematch resets casillaOrigen = -1, casilla = -1, secuencia = 0 and clears residual trails
+            vmX.requestOnlineRematch()
+            vmO.requestOnlineRematch()
+            val resetLastMove = fakeRepo.currentSala()?.partida?.ultimoMovimiento
+            assertEquals(-1, resetLastMove?.casilla)
+            assertEquals(-1, resetLastMove?.casillaOrigen)
+            assertEquals(0, resetLastMove?.secuencia)
+            assertNull(vmX.uiState.value.lastMove)
+            assertNull(vmX.uiState.value.lastLanding)
+            assertNull(vmO.uiState.value.lastMove)
+            assertNull(vmO.uiState.value.lastLanding)
+            assertTrue(vmX.uiState.value.pieces.isEmpty())
+            assertTrue(vmO.uiState.value.pieces.isEmpty())
+        } finally {
+            jobX.cancel()
+            jobO.cancel()
+        }
+    }
+
+    @Test
+    fun `rejected optimistic online move cleanly rolls back board pieces score and submitting flag`() {
+        val fakeRepo = FakeOnlineRoomRepository()
+        val vmX = createTestViewModel(fakeRepo, uid = "uid-x")
+        val vmO = createTestViewModel(fakeRepo, uid = "uid-o")
+        val eventsX = mutableListOf<GameFeedbackEvent>()
+        val jobX = collectFeedback(vmX, eventsX)
+
+        try {
+            vmX.createOnlineRoom(mode = OnlineGameMode.SHIFT)
+            vmO.joinOnlineRoom(vmX.uiState.value.onlineState.roomCode)
+
+            // X: 0, 4, 5 | O: 1, 2, 3 -> MOVEMENT, X's turn
+            vmX.onCellTap(0)
+            vmO.onCellTap(1)
+            vmX.onCellTap(4)
+            vmO.onCellTap(2)
+            vmX.onCellTap(5)
+            vmO.onCellTap(3)
+
+            val boardBefore = vmX.uiState.value.gameState.board
+            val piecesBefore = vmX.uiState.value.pieces
+            val lastMoveBefore = vmX.uiState.value.lastMove
+            val lastLandingBefore = vmX.uiState.value.lastLanding
+            eventsX.clear()
+
+            // Defer and reject optimistic winning move 5 -> 8
+            val gate = fakeRepo.armDeferredSubmit()
+            vmX.onDragMove(fromIndex = 5, toIndex = 8)
+            assertEquals(Player.X, vmX.uiState.value.gameState.winner)
+            assertEquals(1, vmX.uiState.value.scoreX)
+            assertTrue(vmX.uiState.value.onlineState.isSubmittingMove)
+
+            // Reject transaction -> clean rollback
+            gate.complete(false)
+
+            val rolledBack = vmX.uiState.value
+            assertFalse(rolledBack.onlineState.isSubmittingMove)
+            assertEquals(boardBefore, rolledBack.gameState.board)
+            assertEquals(piecesBefore, rolledBack.pieces)
+            assertEquals(lastMoveBefore, rolledBack.lastMove)
+            assertEquals(lastLandingBefore, rolledBack.lastLanding)
+            assertNull(rolledBack.gameState.winner)
+            assertEquals(0, rolledBack.scoreX)
+            assertEquals(6, rolledBack.onlineState.lastSequence)
+            assertNotNull(rolledBack.onlineState.errorMessage)
+            assertTrue(eventsX.last() == GameFeedbackEvent.InvalidAction)
+        } finally {
+            jobX.cancel()
+        }
     }
 
     private fun createTestViewModel(
@@ -311,6 +679,7 @@ class OnlineGameViewModelTest {
     ): GameViewModel = GameViewModel(
         onlineRepository = sharedRepo.scopedForUser(uid),
         coroutineDispatcher = Dispatchers.Unconfined,
+        cleanupDispatcher = Dispatchers.Unconfined,
     )
 
     private fun collectFeedback(
@@ -331,6 +700,20 @@ private class FakeOnlineRoomRepository {
         private set
     var lastToCell: Int? = null
         private set
+    var isConnectionOnline: Boolean = true
+        private set
+    val eventLog: MutableList<String> = mutableListOf()
+    private var nextSubmitGate: CompletableDeferred<Boolean>? = null
+
+    fun clearEvents() {
+        eventLog.clear()
+    }
+
+    fun armDeferredSubmit(): CompletableDeferred<Boolean> {
+        val gate = CompletableDeferred<Boolean>()
+        nextSubmitGate = gate
+        return gate
+    }
 
     fun currentSala(): SalaFirebase? = roomState.value
 
@@ -407,6 +790,14 @@ private class FakeOnlineRoomRepository {
             submitMoveCalls++
             lastFromCell = fromCell
             lastToCell = toCell
+            val gate = nextSubmitGate
+            nextSubmitGate = null
+            if (gate != null) {
+                val allowed = gate.await()
+                if (!allowed) {
+                    return Result.failure(IllegalStateException("Simulated Firebase transaction rejection"))
+                }
+            }
             val current = roomState.value ?: return Result.failure(IllegalStateException("No room"))
             val mode = OnlineGameMode.fromFirebase(current.modo)
             val computed = calculateTurnOutcome(
@@ -444,8 +835,27 @@ private class FakeOnlineRoomRepository {
             return Result.success(Unit)
         }
 
-        override suspend fun leaveRoom(roomCode: String, seat: OnlineSeat) {
-            setConnected(seat, false)
+        override suspend fun leaveRoom(
+            roomCode: String,
+            seat: OnlineSeat,
+            deleteIfWaiting: Boolean,
+        ) {
+            eventLog.add("leaveRoom:${seat.playerSymbol}:delete=$deleteIfWaiting")
+            val current = roomState.value ?: return
+            if (deleteIfWaiting &&
+                seat == OnlineSeat.X &&
+                current.estado == OnlineRoomStatus.ESPERANDO &&
+                current.jugadores.o.id.isEmpty()
+            ) {
+                roomState.value = null
+            } else {
+                setConnected(seat, false)
+            }
+        }
+
+        override fun setConnectionOnline(online: Boolean) {
+            isConnectionOnline = online
+            eventLog.add("connection:$online")
         }
     }
 }

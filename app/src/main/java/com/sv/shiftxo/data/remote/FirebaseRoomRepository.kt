@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -82,7 +84,10 @@ interface OnlineRoomRepository {
     suspend fun leaveRoom(
         roomCode: String,
         seat: OnlineSeat,
+        deleteIfWaiting: Boolean = false,
     )
+
+    fun setConnectionOnline(online: Boolean)
 }
 
 class NoOpOnlineRoomRepository : OnlineRoomRepository {
@@ -107,7 +112,13 @@ class NoOpOnlineRoomRepository : OnlineRoomRepository {
     override suspend fun requestRematch(roomCode: String, seat: OnlineSeat): Result<Unit> =
         Result.failure(OnlineRoomException.FirebaseNotConfigured())
 
-    override suspend fun leaveRoom(roomCode: String, seat: OnlineSeat) = Unit
+    override suspend fun leaveRoom(
+        roomCode: String,
+        seat: OnlineSeat,
+        deleteIfWaiting: Boolean,
+    ) = Unit
+
+    override fun setConnectionOnline(online: Boolean) = Unit
 }
 
 class FirebaseRoomRepository(
@@ -116,6 +127,7 @@ class FirebaseRoomRepository(
 ) : OnlineRoomRepository {
 
     private val appContext: Context = context.applicationContext
+    private val authMutex = Mutex()
 
     private data class FirebaseClients(
         val auth: FirebaseAuth,
@@ -141,16 +153,22 @@ class FirebaseRoomRepository(
         if (!existingUid.isNullOrBlank()) {
             return Result.success(existingUid)
         }
-        return runCatching {
-            val authResult = clients.auth.signInAnonymously().await()
-            val uid = authResult.user?.uid
-            if (uid.isNullOrBlank()) {
-                throw OnlineRoomException.AuthFailed()
+        return authMutex.withLock {
+            val cachedUid = clients.auth.currentUser?.uid
+            if (!cachedUid.isNullOrBlank()) {
+                return@withLock Result.success(cachedUid)
             }
-            uid
-        }.recoverCatching { throwable ->
-            if (throwable is OnlineRoomException) throw throwable
-            throw OnlineRoomException.AuthFailed(throwable)
+            runCatching {
+                val authResult = clients.auth.signInAnonymously().await()
+                val uid = authResult.user?.uid
+                if (uid.isNullOrBlank()) {
+                    throw OnlineRoomException.AuthFailed()
+                }
+                uid
+            }.recoverCatching { throwable ->
+                if (throwable is OnlineRoomException) throw throwable
+                throw OnlineRoomException.AuthFailed(throwable)
+            }
         }
     }
 
@@ -324,12 +342,24 @@ class FirebaseRoomRepository(
             .child("conectado")
         val infoConnectedRef = clients.database.getReference(OnlineRoomConstants.INFO_CONNECTED_PATH)
 
+        // Avoid redundant initial `conectado = true` write right after createRoom/joinRoom already set it,
+        // while always arming onDisconnect().setValue(false) and restoring `conectado = true` on every reconnect.
+        var isFirstConnectionEvent = true
+        var lastObservedMyConnected: Boolean? = true
+
         val infoConnectedListener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val isConnected = snapshot.getValue(Boolean::class.java) == true
-                if (isConnected && isActive) {
+                if (!isConnected) {
+                    isFirstConnectionEvent = false
+                    lastObservedMyConnected = false
+                    return
+                }
+                if (isActive) {
+                    val needsConnectedWrite = !isFirstConnectionEvent || lastObservedMyConnected != true
+                    isFirstConnectionEvent = false
                     conectadoRef.onDisconnect().setValue(false).addOnCompleteListener {
-                        if (isActive) {
+                        if (isActive && (needsConnectedWrite || lastObservedMyConnected != true)) {
                             conectadoRef.setValue(true)
                         }
                     }
@@ -346,6 +376,7 @@ class FirebaseRoomRepository(
                     return
                 }
                 val sala = snapshot.getValue(SalaFirebase::class.java) ?: return
+                lastObservedMyConnected = sala.jugadores.forSeat(seat).conectado
                 trySend(sala)
             }
 
@@ -502,19 +533,60 @@ class FirebaseRoomRepository(
     override suspend fun leaveRoom(
         roomCode: String,
         seat: OnlineSeat,
+        deleteIfWaiting: Boolean,
     ) {
         val code = normalizeRoomCode(roomCode)
         if (!isValidRoomCode(code)) return
         val clients = obtainFirebaseClients().getOrNull() ?: return
-        val conectadoRef = clients.database
-            .getReference(OnlineRoomConstants.SALAS_NODE)
-            .child(code)
+        val roomRef = clients.database.getReference(OnlineRoomConstants.SALAS_NODE).child(code)
+        val conectadoRef = roomRef
             .child("jugadores")
             .child(seat.firebaseKey)
             .child("conectado")
 
+        // Always cancel pending onDisconnect first so no stale disconnect write fires after cleanup
         runCatching { conectadoRef.onDisconnect().cancel().await() }
+
+        val currentUid = clients.auth.currentUser?.uid
+        if (deleteIfWaiting && seat == OnlineSeat.X && !currentUid.isNullOrBlank()) {
+            // Atomically delete the waiting room ONLY if no opponent has joined yet;
+            // if Player O joined in the same millisecond, fall back to marking X disconnected.
+            val deleteResult = runCatching {
+                roomRef.awaitTransaction { currentData ->
+                    if (currentData.value == null) {
+                        return@awaitTransaction Transaction.success(currentData)
+                    }
+                    val sala = currentData.getValue(SalaFirebase::class.java)
+                        ?: return@awaitTransaction Transaction.success(currentData)
+
+                    if (sala.estado == OnlineRoomStatus.ESPERANDO &&
+                        sala.jugadores.x.id == currentUid &&
+                        sala.jugadores.o.id.isEmpty()
+                    ) {
+                        currentData.value = null
+                    } else if (sala.jugadores.forSeat(seat).id == currentUid) {
+                        currentData.child("jugadores").child(seat.firebaseKey).child("conectado").value = false
+                    }
+                    Transaction.success(currentData)
+                }
+            }
+            if (deleteResult.isSuccess && deleteResult.getOrNull()?.error == null) {
+                return
+            }
+        }
+
         runCatching { conectadoRef.setValue(false).await() }
+    }
+
+    override fun setConnectionOnline(online: Boolean) {
+        val clients = obtainFirebaseClients().getOrNull() ?: return
+        runCatching {
+            if (online) {
+                clients.database.goOnline()
+            } else {
+                clients.database.goOffline()
+            }
+        }
     }
 
     companion object {
@@ -563,6 +635,7 @@ internal fun calculateTurnOutcome(
 
     var nextColaX = currentPartida.colaX
     var nextColaO = currentPartida.colaO
+    var originCell = -1
     val nextSecuencia = currentPartida.ultimoMovimiento.secuencia + 1
 
     when (mode) {
@@ -610,6 +683,7 @@ internal fun calculateTurnOutcome(
                 }
                 board[fromCell] = OnlineRoomConstants.EMPTY_CELL
                 board[toCell] = playerSymbol
+                originCell = fromCell
             }
             nextColaX = emptyList()
             nextColaO = emptyList()
@@ -653,6 +727,7 @@ internal fun calculateTurnOutcome(
         lineaGanadora = winningLine,
         ultimoMovimiento = UltimoMovimientoFirebase(
             casilla = toCell,
+            casillaOrigen = originCell,
             jugador = playerSymbol,
             secuencia = nextSecuencia,
         ),

@@ -238,6 +238,7 @@
     <string name="game_hud_shift_badge">Shift</string>
     <string name="online_rival_disconnected_banner">Opponent disconnected · Waiting to reconnect…</string>
     <string name="online_turn_yours_place">Your turn (%1$s) · Place piece</string>
+    <string name="online_turn_yours_infinite_tap_empty">Your turn (%1$s) · Tap open square</string>
     <string name="online_turn_yours_slide">Your turn (%1$s) · Slide piece</string>
     <string name="online_turn_yours_pick_empty">Your turn (%1$s) · Pick open square</string>
     <string name="online_turn_opponent">Opponent\'s turn (%1$s)…</string>

@@ -96,6 +96,42 @@ private val BoardCornerRadius = 26.dp
 private val BoardInnerPadding = 10.dp
 private val CellGap = 9.dp
 private val CellCornerRadius = 16.dp
+private const val GAP_EDGE_CUSHION_FRACTION = 0.33f
+
+internal fun hitTestBoardCell(
+    posX: Float,
+    posY: Float,
+    paddingPx: Float,
+    cellSizePx: Float,
+    gapPx: Float,
+): Int? {
+    if (cellSizePx <= 0f) return null
+    val gridSpanPx = cellSizePx * 3f + gapPx * 2f
+    val localX = posX - paddingPx
+    val localY = posY - paddingPx
+    if (localX < 0f || localY < 0f || localX > gridSpanPx || localY > gridSpanPx) {
+        return null
+    }
+    val col = resolveGridAxisIndex(localX, cellSizePx, gapPx) ?: return null
+    val row = resolveGridAxisIndex(localY, cellSizePx, gapPx) ?: return null
+    return row * 3 + col
+}
+
+private fun resolveGridAxisIndex(
+    localCoord: Float,
+    cellSizePx: Float,
+    gapPx: Float,
+): Int? {
+    val step = cellSizePx + gapPx
+    val cushion = gapPx * GAP_EDGE_CUSHION_FRACTION
+    val cellIndex = (localCoord / step).toInt().coerceIn(0, 2)
+    val offsetInStep = localCoord - cellIndex * step
+    return when {
+        offsetInStep <= cellSizePx + cushion -> cellIndex
+        offsetInStep >= cellSizePx + gapPx - cushion && cellIndex < 2 -> cellIndex + 1
+        else -> null
+    }
+}
 private const val RIPPLE_DURATION_MS = 450
 private const val WIN_GLIDE_DURATION_MS = 360
 private const val WIN_COMET_DURATION_MS = 420
@@ -122,9 +158,11 @@ fun BoardGrid(
     lastLanding: LandingPulse?,
     onCellTap: (Int) -> Unit,
     onDragMove: (fromIndex: Int, toIndex: Int) -> Unit,
-    onDragPickup: () -> Unit,
+    onDragPickup: (fromIndex: Int) -> Unit,
     onDragInvalidDrop: () -> Unit,
     modifier: Modifier = Modifier,
+    onDeselectCell: (cellIndex: Int) -> Unit = {},
+    notifyOccupiedPlacementTap: Boolean = false,
     isInputEnabled: Boolean = true,
     showValidMoveHints: Boolean = true,
     showVictoryParticles: Boolean = true,
@@ -173,6 +211,28 @@ fun BoardGrid(
     var hoveredCellIndex by remember { mutableStateOf<Int?>(null) }
     val dragDeltaState = remember { mutableStateOf(Offset.Zero) }
     val pendingReleaseDeltas = remember { mutableMapOf<String, Offset>() }
+
+    // Smooth exit animation for vanishing pieces (e.g., oldest cola[0] piece disappearing in INFINITO)
+    var previousTrackedPieces by remember { mutableStateOf(pieces) }
+    var vanishingPieces by remember { mutableStateOf<List<UiPiece>>(emptyList()) }
+
+    LaunchedEffect(pieces) {
+        if (pieces.isEmpty()) {
+            vanishingPieces = emptyList()
+            previousTrackedPieces = emptyList()
+            return@LaunchedEffect
+        }
+        val activeIds = pieces.mapTo(HashSet(pieces.size)) { it.id }
+        val newlyRemoved = previousTrackedPieces.filter { it.id !in activeIds }
+        if (newlyRemoved.isNotEmpty() && !isPreview) {
+            val existingVanishingIds = vanishingPieces.mapTo(HashSet(vanishingPieces.size)) { it.id }
+            val toAdd = newlyRemoved.filter { it.id !in existingVanishingIds }
+            if (toAdd.isNotEmpty()) {
+                vanishingPieces = vanishingPieces + toAdd
+            }
+        }
+        previousTrackedPieces = pieces
+    }
 
     // Clear stale drag state if round resets or game ends
     LaunchedEffect(gameState.isGameOver, pieces.isEmpty()) {
@@ -296,17 +356,13 @@ fun BoardGrid(
                 )
             }
 
-            fun hitTestCell(pos: Offset): Int? {
-                val localX = pos.x - paddingPx
-                val localY = pos.y - paddingPx
-                if (localX < 0f || localY < 0f || localX > gridSpanPx || localY > gridSpanPx) {
-                    return null
-                }
-                val step = cellSizePx + gapPx
-                val col = (localX / step).toInt().coerceIn(0, 2)
-                val row = (localY / step).toInt().coerceIn(0, 2)
-                return row * 3 + col
-            }
+            fun hitTestCell(pos: Offset): Int? = hitTestBoardCell(
+                posX = pos.x,
+                posY = pos.y,
+                paddingPx = paddingPx,
+                cellSizePx = cellSizePx,
+                gapPx = gapPx,
+            )
 
             val latestGameState = rememberUpdatedState(gameState)
             val latestPieces = rememberUpdatedState(pieces)
@@ -315,6 +371,8 @@ fun BoardGrid(
             val latestOnDragMove = rememberUpdatedState(onDragMove)
             val latestOnDragPickup = rememberUpdatedState(onDragPickup)
             val latestOnDragInvalidDrop = rememberUpdatedState(onDragInvalidDrop)
+            val latestOnDeselectCell = rememberUpdatedState(onDeselectCell)
+            val latestNotifyOccupiedPlacementTap = rememberUpdatedState(notifyOccupiedPlacementTap)
 
             // Reactive GPU Point Light state (tracks dragging finger & slow-mo replay live in Draw phase)
             val boardCenter = Offset(fullSpanPx / 2f, fullSpanPx / 2f)
@@ -600,7 +658,7 @@ fun BoardGrid(
                             // PLACEMENT: instant tap on empty cell (zero delay)
                             if (state.phase == GamePhase.PLACEMENT) {
                                 down.consume()
-                                if (state.board[startCell] == null) {
+                                if (state.board[startCell] == null || latestNotifyOccupiedPlacementTap.value) {
                                     latestOnCellTap.value(startCell)
                                 }
                                 waitForUpOrCancellation()
@@ -622,6 +680,7 @@ fun BoardGrid(
                             }
 
                             // Own piece pressed: determine tap vs drag using touchSlop
+                            val wasSelectedBeforeDown = state.selectedCellIndex == startCell
                             var isDragging = false
                             var hasLeftOrigin = false
                             val pointerId = down.id
@@ -634,9 +693,9 @@ fun BoardGrid(
                                     if (isDragging) {
                                         val dropCell = hitTestCell(change.position)
                                         val currentState = latestGameState.value
-                                        val isValidEmptyTarget = dropCell != null &&
-                                            dropCell != startCell &&
-                                            currentState.board[dropCell] == null
+                                        val validDropCell = dropCell?.takeIf {
+                                            it != startCell && currentState.board[it] == null
+                                        }
 
                                         // Capture release delta for zero-flicker spring settle/snap-back
                                         pendingReleaseDeltas[pieceAtStart.id] = dragDeltaState.value
@@ -645,11 +704,16 @@ fun BoardGrid(
                                         draggingOriginCell = -1
                                         hoveredCellIndex = null
 
-                                        if (isValidEmptyTarget && dropCell != null) {
-                                            latestOnDragMove.value(startCell, dropCell)
+                                        if (validDropCell != null) {
+                                            latestOnDragMove.value(startCell, validDropCell)
                                         } else if (hasLeftOrigin || dropCell != startCell) {
                                             latestOnDragInvalidDrop.value()
+                                        } else if (wasSelectedBeforeDown) {
+                                            // Micro-slide within already-selected cell: toggle selection off cleanly
+                                            latestOnDeselectCell.value(startCell)
                                         }
+                                        // Else: micro-slide within unselected/other cell already synced
+                                        // selectedCellIndex = startCell inside onDragPickup(startCell).
                                     } else {
                                         // Pure tap (< touchSlop): preserves 100% of 2-tap selection/deselection
                                         latestOnCellTap.value(startCell)
@@ -664,13 +728,13 @@ fun BoardGrid(
                                         draggingPieceId = pieceAtStart.id
                                         draggingOriginCell = startCell
                                         dragDeltaState.value = totalDelta
-                                        latestOnDragPickup.value()
+                                        latestOnDragPickup.value(startCell)
                                         change.consume()
                                     }
                                 } else {
                                     dragDeltaState.value = totalDelta
                                     val currentCell = hitTestCell(change.position)
-                                    if (currentCell != startCell) {
+                                    if (currentCell != null && currentCell != startCell) {
                                         hasLeftOrigin = true
                                     }
                                     val currentState = latestGameState.value
@@ -789,6 +853,21 @@ fun BoardGrid(
                             .fillMaxSize()
                             .zIndex(1.5f),
                     )
+                }
+
+                // LAYER 1.9: Departing pieces dissolving smoothly (used by INFINITO cola[0] disappearance)
+                vanishingPieces.forEach { vanishingPiece ->
+                    key("vanish_${vanishingPiece.id}") {
+                        VanishingBoardPiece(
+                            piece = vanishingPiece,
+                            originOffset = cellTopLeftPx(vanishingPiece.cellIndex),
+                            cellSizeDp = cellSizeDp,
+                            reduceAnimations = reduceAnimations,
+                            onFinished = {
+                                vanishingPieces = vanishingPieces.filterNot { it.id == vanishingPiece.id }
+                            },
+                        )
+                    }
                 }
 
                 // LAYER 2: Animated tactile pieces tracked by stable UiPiece.id (Spring Physics + Drag + Slow-Mo Replay)
@@ -1410,6 +1489,61 @@ private fun ShiftTipPieceHalosOverlay(
                 style = Stroke(width = strokePx),
             )
         }
+    }
+}
+
+@Composable
+private fun VanishingBoardPiece(
+    piece: UiPiece,
+    originOffset: Offset,
+    cellSizeDp: Dp,
+    reduceAnimations: Boolean,
+    onFinished: () -> Unit,
+) {
+    val latestOnFinished = rememberUpdatedState(onFinished)
+    val scale = remember(piece.id) { Animatable(1f) }
+    val alpha = remember(piece.id) { Animatable(0.84f) }
+
+    LaunchedEffect(piece.id) {
+        val durationMs = if (reduceAnimations) 80 else 190
+        launch {
+            scale.animateTo(
+                targetValue = if (reduceAnimations) 0.85f else 0.28f,
+                animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+            )
+        }
+        alpha.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+        )
+        latestOnFinished.value()
+    }
+
+    Box(
+        modifier = Modifier
+            .zIndex(0.9f)
+            .offset {
+                IntOffset(
+                    x = originOffset.x.roundToInt(),
+                    y = originOffset.y.roundToInt(),
+                )
+            }
+            .size(cellSizeDp)
+            .graphicsLayer {
+                val s = scale.value
+                scaleX = s
+                scaleY = s
+                this.alpha = alpha.value
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        PieceView(
+            player = piece.player,
+            isHighlighted = false,
+            strokeWidthFraction = 0.20f,
+            showDepth = true,
+            modifier = Modifier.fillMaxSize(0.76f),
+        )
     }
 }
 

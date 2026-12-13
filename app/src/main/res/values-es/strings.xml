@@ -238,6 +238,7 @@
     <string name="game_hud_shift_badge">Shift</string>
     <string name="online_rival_disconnected_banner">Rival desconectado · Esperando reconexión…</string>
     <string name="online_turn_yours_place">Tu turno (%1$s) · Coloca ficha</string>
+    <string name="online_turn_yours_infinite_tap_empty">Tu turno (%1$s) · Toca casilla libre</string>
     <string name="online_turn_yours_slide">Tu turno (%1$s) · Desliza ficha</string>
     <string name="online_turn_yours_pick_empty">Tu turno (%1$s) · Elige casilla libre</string>
     <string name="online_turn_opponent">Turno del rival (%1$s)…</string>

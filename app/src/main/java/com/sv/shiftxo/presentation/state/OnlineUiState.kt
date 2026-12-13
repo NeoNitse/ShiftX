@@ -7,7 +7,7 @@ import com.sv.shiftxo.domain.model.Player
 
 data class OnlineUiState(
     val isOnlineMode: Boolean = false,
-    val selectedLobbyMode: OnlineGameMode = OnlineGameMode.INFINITO,
+    val selectedLobbyMode: OnlineGameMode = OnlineGameMode.SHIFT,
     val isLoading: Boolean = false,
     val isSubmittingMove: Boolean = false,
     val isRequestingRematch: Boolean = false,
@@ -15,7 +15,7 @@ data class OnlineUiState(
     val currentUid: String = "",
     val roomCode: String = "",
     val mySeat: OnlineSeat? = null,
-    val onlineMode: OnlineGameMode = OnlineGameMode.INFINITO,
+    val onlineMode: OnlineGameMode = OnlineGameMode.SHIFT,
     val roomStatus: String = "",
     val playerXName: String = "Jugador X",
     val playerOName: String = "Jugador O",

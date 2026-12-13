@@ -99,6 +99,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sv.shiftxo.R
 import com.sv.shiftxo.data.local.PlayerStats
+import com.sv.shiftxo.data.remote.OnlineGameMode
 import com.sv.shiftxo.data.remote.OnlineRoomStatus
 import com.sv.shiftxo.domain.model.CpuDifficulty
 import com.sv.shiftxo.domain.model.DailyPuzzle
@@ -253,6 +254,7 @@ fun GameScreen(
         onDragMove = viewModel::onDragMove,
         onDragPickup = viewModel::onDragPickup,
         onDragInvalidDrop = viewModel::onDragInvalidDrop,
+        onDeselectCell = viewModel::onDeselectCell,
         onPlayAgain = viewModel::onPlayAgain,
         onRequestOnlineRematch = viewModel::requestOnlineRematch,
         onRetryDaily = viewModel::retryDailyChallenge,
@@ -296,8 +298,9 @@ fun GameScreenContent(
     uiState: GameUiState,
     onCellTap: (Int) -> Unit,
     onDragMove: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
-    onDragPickup: () -> Unit = {},
+    onDragPickup: (fromIndex: Int) -> Unit = {},
     onDragInvalidDrop: () -> Unit = {},
+    onDeselectCell: (cellIndex: Int) -> Unit = {},
     onPlayAgain: () -> Unit,
     onRequestOnlineRematch: () -> Unit = {},
     onRetryDaily: () -> Unit = {},
@@ -362,7 +365,7 @@ fun GameScreenContent(
     val showBlitzBar = uiState.matchConfig.isBlitzEnabled && !isDailyMode && !isOnlineMode
     val canReplayWinningShiftMove = gameState.winner != null &&
         gameState.timedOutPlayer == null &&
-        gameState.variant == GameVariant.SHIFT &&
+        (gameState.variant == GameVariant.SHIFT || isOnlineMode) &&
         uiState.lastMove != null
 
     val latestModalOpen = rememberUpdatedState(showSettingsSheet || showResetScoresDialog)
@@ -624,6 +627,9 @@ fun GameScreenContent(
                             onDragMove = onDragMove,
                             onDragPickup = onDragPickup,
                             onDragInvalidDrop = onDragInvalidDrop,
+                            onDeselectCell = onDeselectCell,
+                            notifyOccupiedPlacementTap = isOnlineMode &&
+                                onlineState.onlineMode == OnlineGameMode.INFINITO,
                             isInputEnabled = uiState.isBoardInputEnabled,
                             showValidMoveHints = if (isOnlineMode) {
                                 uiState.isMyOnlineTurn
@@ -631,10 +637,10 @@ fun GameScreenContent(
                                 !isCpuTurnOrThinking &&
                                     (!isDailyMode || uiState.dailyStatus == DailyChallengeStatus.IN_PROGRESS)
                             },
-                            showVictoryParticles = if (isDailyMode) {
-                                uiState.dailyStatus == DailyChallengeStatus.SOLVED
-                            } else {
-                                !isLocalDefeat
+                            showVictoryParticles = when {
+                                isDailyMode -> uiState.dailyStatus == DailyChallengeStatus.SOLVED
+                                isOnlineMode -> true
+                                else -> !isLocalDefeat
                             },
                             reduceAnimations = uiState.reduceAnimations,
                             highlightShiftTipPieces = showShiftLiveTip,
@@ -1506,7 +1512,9 @@ private data class PhaseStatusUiKey(
     val isDailyChallengeMode: Boolean,
     val dailyStatus: DailyChallengeStatus,
     val isOnlineMode: Boolean,
+    val onlineMode: OnlineGameMode,
     val myOnlinePlayer: Player?,
+    val hasActiveInfiniteFadingForTurn: Boolean,
     val isCpuThinking: Boolean,
     val activeRemainingPieces: Int,
     val isSelectionActive: Boolean,
@@ -1551,7 +1559,12 @@ private fun FloatingPhaseStatus(
         isDailyChallengeMode = isDailyChallengeMode,
         dailyStatus = dailyStatus,
         isOnlineMode = onlineState.isOnlineMode,
+        onlineMode = onlineState.onlineMode,
         myOnlinePlayer = onlineState.myPlayer,
+        hasActiveInfiniteFadingForTurn = onlineState.onlineMode == OnlineGameMode.INFINITO && (
+            (gameState.currentPlayer == Player.X && onlineState.fadingCellX != null) ||
+                (gameState.currentPlayer == Player.O && onlineState.fadingCellO != null)
+            ),
         isCpuThinking = isCpuThinking,
         activeRemainingPieces = activeRemainingPieces,
         isSelectionActive = isMovementSelectionActive,
@@ -1805,6 +1818,10 @@ private fun FloatingPhaseStatus(
                             state.variant == GameVariant.SHIFT &&
                                 state.phase == GamePhase.MOVEMENT ->
                                 stringResource(R.string.online_turn_yours_slide, state.currentPlayer.name)
+
+                            state.onlineMode == OnlineGameMode.INFINITO &&
+                                state.hasActiveInfiniteFadingForTurn ->
+                                stringResource(R.string.online_turn_yours_infinite_tap_empty, state.currentPlayer.name)
 
                             else -> stringResource(R.string.online_turn_yours_place, state.currentPlayer.name)
                         }

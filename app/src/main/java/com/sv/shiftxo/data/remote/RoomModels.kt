@@ -118,6 +118,7 @@ data class PartidaFirebase(
             lineaGanadora = emptyList(),
             ultimoMovimiento = UltimoMovimientoFirebase(
                 casilla = -1,
+                casillaOrigen = -1,
                 jugador = "",
                 secuencia = 0,
             ),
@@ -128,6 +129,7 @@ data class PartidaFirebase(
 @IgnoreExtraProperties
 data class UltimoMovimientoFirebase(
     val casilla: Int = -1,
+    val casillaOrigen: Int = -1,
     val jugador: String = "",
     val secuencia: Int = 0,
 )

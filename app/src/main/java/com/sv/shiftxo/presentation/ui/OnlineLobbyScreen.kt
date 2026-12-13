@@ -403,7 +403,7 @@ private fun CreateAndJoinColumn(
     val cardShape = RoundedCornerShape(24.dp)
 
     val orderedModes = remember {
-        listOf(OnlineGameMode.INFINITO, OnlineGameMode.SHIFT, OnlineGameMode.CLASICO)
+        listOf(OnlineGameMode.SHIFT, OnlineGameMode.INFINITO, OnlineGameMode.CLASICO)
     }
 
     Column(
